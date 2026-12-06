@@ -2,6 +2,7 @@ package tw.xingyi.busmonitor;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
@@ -10,6 +11,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -25,6 +27,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -46,6 +49,9 @@ public class MainActivity extends Activity {
     private EditText etRing;
     private EditText etMax;
     private CheckBox cbOnlyLeave;
+    private CheckBox cbSchedule;
+    private Button btnTime;
+    private int scheduleMod;
     private Button btnToggle;
 
     @Override
@@ -114,6 +120,21 @@ public class MainActivity extends Activity {
         row.addView(btnDown);
         root.addView(row);
 
+        root.addView(label("預約開始時間", 16, true));
+        cbSchedule = new CheckBox(this);
+        cbSchedule.setText("按下按鈕後先不通知，等到預約時間才開始");
+        cbSchedule.setChecked(Prefs.useSchedule(this));
+        cbSchedule.setOnCheckedChangeListener((b, checked) -> {
+            Prefs.saveSchedule(this, checked, scheduleMod);
+            updateToggle();
+        });
+        root.addView(cbSchedule);
+        scheduleMod = Prefs.scheduleMinuteOfDay(this);
+        btnTime = new Button(this);
+        btnTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        btnTime.setOnClickListener(v -> pickTime());
+        root.addView(btnTime);
+
         root.addView(label("提醒設定", 16, true));
         root.addView(label("監控路線（用逗號分隔，留空代表全部）", 13, false));
         etRoutes = input(Prefs.DEFAULT_ROUTES, false);
@@ -126,7 +147,7 @@ public class MainActivity extends Activity {
         root.addView(etLead);
 
         root.addView(label("每隔幾分鐘響鈴一次", 13, false));
-        etRing = input("1", true);
+        etRing = input("3", true);
         etRing.setText(String.valueOf(Prefs.ringEveryMin(this)));
         root.addView(etRing);
 
@@ -225,22 +246,64 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String hhmm(int mod) {
+        return String.format(Locale.TAIWAN, "%02d:%02d", mod / 60, mod % 60);
+    }
+
+    private void pickTime() {
+        new TimePickerDialog(this, (view, h, m) -> {
+            scheduleMod = h * 60 + m;
+            Prefs.saveSchedule(this, cbSchedule.isChecked(), scheduleMod);
+            updateToggle();
+        }, scheduleMod / 60, scheduleMod % 60, true).show();
+    }
+
     private void toggleMonitor() {
         if (MonitorService.running) {
             startService(new Intent(this, MonitorService.class).setAction(MonitorService.ACTION_STOP));
             Toast.makeText(this, "已停止通知", Toast.LENGTH_SHORT).show();
+        } else if (Scheduler.isPending(this)) {
+            Scheduler.cancel(this);
+            Toast.makeText(this, "已取消預約", Toast.LENGTH_SHORT).show();
         } else {
             Prefs.save(this, etRoutes.getText().toString(), parseInt(etLead, 20),
-                    parseInt(etRing, 1), cbOnlyLeave.isChecked(), parseInt(etMax, 60));
-            startForegroundService(new Intent(this, MonitorService.class)
-                    .setAction(MonitorService.ACTION_START));
-            Toast.makeText(this, "已啟動，請查看通知列", Toast.LENGTH_SHORT).show();
+                    parseInt(etRing, 3), cbOnlyLeave.isChecked(), parseInt(etMax, 60));
+            Prefs.saveSchedule(this, cbSchedule.isChecked(), scheduleMod);
+            if (cbSchedule.isChecked()) {
+                if (!Scheduler.canSchedule(this)) {
+                    Toast.makeText(this, "請先允許「鬧鐘與提醒」權限，再按一次預約", Toast.LENGTH_LONG).show();
+                    try {
+                        startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                Uri.parse("package:" + getPackageName())));
+                    } catch (Exception ignored) {
+                        // 部分手機沒有這個設定頁
+                    }
+                    return;
+                }
+                long at = Scheduler.schedule(this, scheduleMod / 60, scheduleMod % 60);
+                Toast.makeText(this, "已預約，" + Scheduler.describe(at) + " 開始通知",
+                        Toast.LENGTH_LONG).show();
+            } else {
+                startForegroundService(new Intent(this, MonitorService.class)
+                        .setAction(MonitorService.ACTION_START));
+                Toast.makeText(this, "已啟動，請查看通知列", Toast.LENGTH_SHORT).show();
+            }
         }
         handler.postDelayed(this::updateToggle, 500);
     }
 
     private void updateToggle() {
-        btnToggle.setText(MonitorService.running ? "■ 停止通知" : "▶ 開始通知");
+        btnTime.setText("⏰ 預約時間 " + hhmm(scheduleMod) + "（點一下修改）");
+        btnTime.setEnabled(cbSchedule.isChecked());
+        if (MonitorService.running) {
+            btnToggle.setText("■ 停止通知");
+        } else if (Scheduler.isPending(this)) {
+            btnToggle.setText("■ 取消預約（" + Scheduler.describe(Prefs.scheduledAt(this)) + "）");
+        } else if (cbSchedule.isChecked()) {
+            btnToggle.setText("▶ 預約通知（" + hhmm(scheduleMod) + " 開始）");
+        } else {
+            btnToggle.setText("▶ 立即開始通知");
+        }
     }
 
     private void refresh() {

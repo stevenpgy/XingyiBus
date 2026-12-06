@@ -31,7 +31,7 @@ public class MonitorService extends Service {
     public static final String ACTION_START = "tw.xingyi.busmonitor.START";
     public static final String ACTION_STOP = "tw.xingyi.busmonitor.STOP";
 
-    private static final String CH_STATUS = "status";
+    static final String CH_STATUS = "status";
     private static final String CH_ALERT = "alert2";
     private static final int ID_STATUS = 1;
     private static final int ID_ALERT = 2;
@@ -67,6 +67,8 @@ public class MonitorService extends Service {
             return START_NOT_STICKY;
         }
 
+        // 由預約鬧鐘或手動啟動，都清除預約紀錄
+        Scheduler.clearState(this);
         routes = Prefs.routes(this);
         leadMin = Prefs.leadMin(this);
         ringEveryMin = Prefs.ringEveryMin(this);
