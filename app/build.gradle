@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 每次 GitHub Actions 建構時版本號自動加 1，新版 APK 可以直接覆蓋安裝
+def runNum = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as Integer
+
+android {
+    namespace 'tw.xingyi.busmonitor'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'tw.xingyi.busmonitor'
+        minSdk 26
+        targetSdk 34
+        versionCode runNum
+        versionName "1.0.${runNum}"
+    }
+
+    // 固定簽章，確保每次產生的 APK 可以直接更新，不必先解除安裝
+    signingConfigs {
+        debug {
+            storeFile rootProject.file('keystore/debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        encoding 'UTF-8'
+    }
+}
