@@ -52,9 +52,14 @@ public final class Prefs {
         sp(c).edit().putBoolean("useSchedule", use).apply();
     }
 
-    /** 通知是否使用簡約內容，預設是。 */
-    public static boolean compact(Context c) {
-        return sp(c).getBoolean("compact", true);
+    /** 通知內容模式：一般、精簡（預設）、超簡。 */
+    public static final int MODE_FULL = 0;
+    public static final int MODE_COMPACT = 1;
+    public static final int MODE_ULTRA = 2;
+
+    public static int notifyMode(Context c) {
+        int m = sp(c).getInt("notifyMode", MODE_COMPACT);
+        return (m < MODE_FULL || m > MODE_ULTRA) ? MODE_COMPACT : m;
     }
 
     /** 尚未觸發的預約時間（毫秒），0 代表沒有預約。 */
@@ -67,14 +72,14 @@ public final class Prefs {
     }
 
     public static void save(Context c, String routes, int leadMin, int ringEvery,
-                            boolean onlyLeave, int maxMin, boolean compact) {
+                            boolean onlyLeave, int maxMin, int notifyMode) {
         sp(c).edit()
                 .putString("routesV3", routes == null ? "" : routes.trim())
                 .putInt("leadMin", Math.max(1, leadMin))
                 .putInt("ringEveryV2", Math.max(1, ringEvery))
                 .putBoolean("onlyLeave", onlyLeave)
                 .putInt("maxMinV3", Math.max(0, maxMin))
-                .putBoolean("compact", compact)
+                .putInt("notifyMode", notifyMode)
                 .apply();
     }
 }

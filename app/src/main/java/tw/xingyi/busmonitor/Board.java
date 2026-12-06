@@ -104,6 +104,18 @@ public class Board {
         return sb.length() == 0 ? "目前查不到監控路線的資料。" : sb.toString();
     }
 
+    /** 超簡內容，只顯示下山剩餘分鐘，例如：508(9); 小36(16); 508區(X)。 */
+    public String ultra(String routesCsv) {
+        StringBuilder sb = new StringBuilder();
+        for (Row r : orderedRows(routesCsv)) {
+            if (!r.target) continue;
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(r.route).append('(')
+                    .append(r.noMoreBus() ? "X" : Eta.compact(r.down)).append(')');
+        }
+        return sb.length() == 0 ? "目前查不到監控路線的資料。" : sb.toString();
+    }
+
     public String summary(String routesCsv) {
         StringBuilder sb = new StringBuilder();
         for (Row r : orderedRows(routesCsv)) {

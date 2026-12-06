@@ -50,7 +50,7 @@ public class MonitorService extends Service {
     private int ringEveryMin;
     private boolean onlyLeave;
     private int maxMin;
-    private boolean compact;
+    private int mode;
 
     @Override
     public void onCreate() {
@@ -76,7 +76,7 @@ public class MonitorService extends Service {
         ringEveryMin = Prefs.ringEveryMin(this);
         onlyLeave = Prefs.onlyWhenLeave(this);
         maxMin = Prefs.maxRunMin(this);
-        compact = Prefs.compact(this);
+        mode = Prefs.notifyMode(this);
         startMs = System.currentTimeMillis();
         lastRingMs = 0;
 
@@ -133,10 +133,13 @@ public class MonitorService extends Service {
         } else {
             Board.Row go = b.leaveNow(routes, leadMin);
             leave = go != null;
-            title = leave
+            // 超簡模式不顯示「該出發了」的訊息（響鈴規則不變）
+            title = leave && mode != Prefs.MODE_ULTRA
                     ? "🏃 該出發了！" + go.route + " 下山約 " + go.down.text + "（" + time + "）"
                     : "🚌 行義路溫泉區（" + time + "）";
-            body = compact ? b.compact(routes) : b.summary(routes);
+            if (mode == Prefs.MODE_ULTRA) body = b.ultra(routes);
+            else if (mode == Prefs.MODE_COMPACT) body = b.compact(routes);
+            else body = b.summary(routes);
         }
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.notify(ID_STATUS, statusNotification(title, body));

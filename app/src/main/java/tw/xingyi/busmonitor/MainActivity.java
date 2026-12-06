@@ -20,6 +20,8 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TableLayout;
 import android.widget.TableRow;
@@ -50,7 +52,9 @@ public class MainActivity extends Activity {
     private EditText etMax;
     private CheckBox cbOnlyLeave;
     private CheckBox cbSchedule;
-    private CheckBox cbCompact;
+    private RadioButton rbFull;
+    private RadioButton rbCompact;
+    private RadioButton rbUltra;
     private Button btnTime;
     private int scheduleMod;
     private Button btnToggle;
@@ -163,10 +167,24 @@ public class MainActivity extends Activity {
         cbOnlyLeave.setChecked(Prefs.onlyWhenLeave(this));
         root.addView(cbOnlyLeave);
 
-        cbCompact = new CheckBox(this);
-        cbCompact.setText("通知使用簡約內容，例如 508區(4:9); 536(12:16)");
-        cbCompact.setChecked(Prefs.compact(this));
-        root.addView(cbCompact);
+        root.addView(label("通知內容模式", 13, false));
+        RadioGroup rgMode = new RadioGroup(this);
+        rbFull = new RadioButton(this);
+        rbFull.setId(View.generateViewId());
+        rbFull.setText("一般：每條路線一行，含「該出發了」");
+        rbCompact = new RadioButton(this);
+        rbCompact.setId(View.generateViewId());
+        rbCompact.setText("精簡：508區(4:9); 536(12:16)，括號內為上山:下山");
+        rbUltra = new RadioButton(this);
+        rbUltra.setId(View.generateViewId());
+        rbUltra.setText("超簡：508區(9); 536(16)，只顯示下山，不顯示「該出發了」");
+        rgMode.addView(rbFull);
+        rgMode.addView(rbCompact);
+        rgMode.addView(rbUltra);
+        int mode = Prefs.notifyMode(this);
+        rgMode.check(mode == Prefs.MODE_FULL ? rbFull.getId()
+                : mode == Prefs.MODE_ULTRA ? rbUltra.getId() : rbCompact.getId());
+        root.addView(rgMode);
 
         root.addView(label("啟動後幾分鐘自動停止（0 代表不自動停止）", 13, false));
         etMax = input("0", true);
@@ -258,6 +276,12 @@ public class MainActivity extends Activity {
         }
     }
 
+    private int selectedMode() {
+        if (rbFull.isChecked()) return Prefs.MODE_FULL;
+        if (rbUltra.isChecked()) return Prefs.MODE_ULTRA;
+        return Prefs.MODE_COMPACT;
+    }
+
     private String hhmm(int mod) {
         return String.format(Locale.TAIWAN, "%02d:%02d", mod / 60, mod % 60);
     }
@@ -279,7 +303,7 @@ public class MainActivity extends Activity {
         } else {
             Prefs.save(this, etRoutes.getText().toString(), parseInt(etLead, 20),
                     parseInt(etRing, 3), cbOnlyLeave.isChecked(), parseInt(etMax, 0),
-                    cbCompact.isChecked());
+                    selectedMode());
             Prefs.saveUseSchedule(this, cbSchedule.isChecked());
             boolean past = Scheduler.isPast(scheduleMod / 60, scheduleMod % 60);
             if (cbSchedule.isChecked() && past) {
