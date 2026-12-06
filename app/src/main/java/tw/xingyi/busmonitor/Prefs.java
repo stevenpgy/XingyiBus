@@ -52,14 +52,14 @@ public final class Prefs {
         sp(c).edit().putBoolean("useSchedule", use).apply();
     }
 
-    /** 通知內容模式：一般、精簡（預設）、超簡。 */
+    /** 通知內容模式：一般、精簡、超簡（預設）。 */
     public static final int MODE_FULL = 0;
     public static final int MODE_COMPACT = 1;
     public static final int MODE_ULTRA = 2;
 
     public static int notifyMode(Context c) {
-        int m = sp(c).getInt("notifyMode", MODE_COMPACT);
-        return (m < MODE_FULL || m > MODE_ULTRA) ? MODE_COMPACT : m;
+        int m = sp(c).getInt("notifyModeV2", MODE_ULTRA);
+        return (m < MODE_FULL || m > MODE_ULTRA) ? MODE_ULTRA : m;
     }
 
     /** 尚未觸發的預約時間（毫秒），0 代表沒有預約。 */
@@ -84,7 +84,7 @@ public final class Prefs {
                 .putInt("ringEveryV2", Math.max(1, ringEvery))
                 .putBoolean("onlyLeave", onlyLeave)
                 .putInt("maxMinV3", Math.max(0, maxMin))
-                .putInt("notifyMode", notifyMode)
+                .putInt("notifyModeV2", notifyMode)
                 .putBoolean("stopNoBus", stopNoBus)
                 .apply();
     }

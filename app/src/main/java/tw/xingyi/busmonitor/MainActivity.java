@@ -184,7 +184,7 @@ public class MainActivity extends Activity {
         rgMode.addView(rbUltra);
         int mode = Prefs.notifyMode(this);
         rgMode.check(mode == Prefs.MODE_FULL ? rbFull.getId()
-                : mode == Prefs.MODE_ULTRA ? rbUltra.getId() : rbCompact.getId());
+                : mode == Prefs.MODE_COMPACT ? rbCompact.getId() : rbUltra.getId());
         root.addView(rgMode);
 
         cbStopNoBus = new CheckBox(this);
@@ -284,8 +284,8 @@ public class MainActivity extends Activity {
 
     private int selectedMode() {
         if (rbFull.isChecked()) return Prefs.MODE_FULL;
-        if (rbUltra.isChecked()) return Prefs.MODE_ULTRA;
-        return Prefs.MODE_COMPACT;
+        if (rbCompact.isChecked()) return Prefs.MODE_COMPACT;
+        return Prefs.MODE_ULTRA;
     }
 
     private String hhmm(int mod) {
