@@ -36,6 +36,7 @@ public class MonitorService extends Service {
     private static final int ID_STATUS = 1;
     private static final int ID_ALERT = 2;
     private static final long POLL_MS = 60_000L;
+    private static final long WAKE_MS = 5 * 60_000L;
 
     public static volatile boolean running = false;
 
@@ -87,7 +88,8 @@ public class MonitorService extends Service {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "XingyiBus:monitor");
             wakeLock.setReferenceCounted(false);
         }
-        wakeLock.acquire((maxMin > 0 ? maxMin + 2 : 180) * 60_000L);
+        // 每次查詢都重新延長喚醒鎖，不論自動停止設多久（含 0 永不停止）都能持續運作
+        wakeLock.acquire(WAKE_MS);
 
         handler.removeCallbacks(tick);
         handler.post(tick);
@@ -110,6 +112,7 @@ public class MonitorService extends Service {
                 stopMonitor("公車監控自動結束", "已達設定上限（" + maxMin + " 分鐘），已自動關閉。");
                 return;
             }
+            if (wakeLock != null) wakeLock.acquire(WAKE_MS);
             executor.execute(() -> {
                 Board b = BusApi.load();
                 handler.post(() -> onBoard(b));
