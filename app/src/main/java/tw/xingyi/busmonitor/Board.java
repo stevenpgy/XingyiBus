@@ -55,8 +55,11 @@ public class Board {
     }
 
     /**
-     * 監控路線依下山到站時間由快到慢排序，沒有後續班次的排最後，同分時維持使用者設定的順序。
-     * 非監控路線用同樣規則排在監控路線之後。路線留空時全部視為監控路線。
+     * 站牌上所有路線都列入監控，排序規則：
+     * 1. 優先路線（target）中還有班次的，依下山到站時間由快到慢；
+     * 2. 其他路線中還有班次的，同樣依下山時間排序；
+     * 3. 最後是所有沒有後續班次（X）的路線，優先路線在前。
+     * 優先路線留空時，全部路線都視為優先路線。
      */
     public List<Row> orderedRows(String routesCsv) {
         List<String> targets = parseRoutes(routesCsv);
@@ -72,9 +75,24 @@ public class Board {
         }
         Collections.sort(mine, (a, b) -> Long.compare(a.sortKey(), b.sortKey()));
         Collections.sort(others, (a, b) -> Long.compare(a.sortKey(), b.sortKey()));
-        if (targets.isEmpty()) return others;
-        mine.addAll(others);
-        return mine;
+        List<Row> out = new ArrayList<>();
+        List<Row> done = new ArrayList<>();
+        for (Row r : mine) (r.noMoreBus() ? done : out).add(r);
+        for (Row r : others) {
+            if (!r.noMoreBus()) out.add(r);
+        }
+        for (Row r : others) {
+            if (r.noMoreBus()) done.add(r);
+        }
+        out.addAll(done);
+        return out;
+    }
+
+    /** 兩筆相鄰路線之間的分隔：優先路線與其他路線之間用「｜」，其餘用「; 」。 */
+    private static String sep(Row prev, Row cur) {
+        if (prev == null) return "";
+        if (prev.target && !cur.target && !cur.noMoreBus()) return " ｜ ";
+        return "; ";
     }
 
     /** 回傳下山預估時間在 leadMin 分鐘內、且最快到的監控路線，沒有則回傳 null。 */
@@ -88,11 +106,10 @@ public class Board {
         return best;
     }
 
-    /** 所有監控路線（至少一條有資料）的下山方向都已經沒有後續班次。 */
+    /** 站牌上所有路線（至少一條有資料）的下山方向都已經沒有後續班次。 */
     public boolean allNoMoreBus(String routesCsv) {
         int n = 0;
         for (Row r : orderedRows(routesCsv)) {
-            if (!r.target) continue;
             if (!r.noMoreBus()) return false;
             n++;
         }
@@ -102,9 +119,10 @@ public class Board {
     /** 簡約內容，例如：508區(4:9); 536(12:16)，括號內是上山:下山的剩餘分鐘。 */
     public String compact(String routesCsv) {
         StringBuilder sb = new StringBuilder();
+        Row prev = null;
         for (Row r : orderedRows(routesCsv)) {
-            if (!r.target) continue;
-            if (sb.length() > 0) sb.append("; ");
+            sb.append(sep(prev, r));
+            prev = r;
             if (r.noMoreBus()) {
                 sb.append(r.route).append("(X)");
             } else {
@@ -112,26 +130,31 @@ public class Board {
                         .append(Eta.compact(r.down)).append(')');
             }
         }
-        return sb.length() == 0 ? "目前查不到監控路線的資料。" : sb.toString();
+        return sb.length() == 0 ? "目前查不到站牌資料。" : sb.toString();
     }
 
     /** 超簡內容，只顯示下山剩餘分鐘，例如：508(9); 小36(16); 508區(X)。 */
     public String ultra(String routesCsv) {
         StringBuilder sb = new StringBuilder();
+        Row prev = null;
         for (Row r : orderedRows(routesCsv)) {
-            if (!r.target) continue;
-            if (sb.length() > 0) sb.append("; ");
+            sb.append(sep(prev, r));
+            prev = r;
             sb.append(r.route).append('(')
                     .append(r.noMoreBus() ? "X" : Eta.compact(r.down)).append(')');
         }
-        return sb.length() == 0 ? "目前查不到監控路線的資料。" : sb.toString();
+        return sb.length() == 0 ? "目前查不到站牌資料。" : sb.toString();
     }
 
     public String summary(String routesCsv) {
         StringBuilder sb = new StringBuilder();
+        Row prev = null;
         for (Row r : orderedRows(routesCsv)) {
-            if (!r.target) continue;
-            if (sb.length() > 0) sb.append('\n');
+            if (prev != null) {
+                sb.append('\n');
+                if (prev.target && !r.target && !r.noMoreBus()) sb.append("── 其他路線 ──\n");
+            }
+            prev = r;
             if (r.noMoreBus()) {
                 sb.append(r.route).append("　X 今天已無後續班次（").append(Eta.text(r.down)).append('）');
             } else {
@@ -139,6 +162,6 @@ public class Board {
                         .append("｜下山 ").append(Eta.text(r.down));
             }
         }
-        return sb.length() == 0 ? "目前查不到監控路線的資料。" : sb.toString();
+        return sb.length() == 0 ? "目前查不到站牌資料。" : sb.toString();
     }
 }

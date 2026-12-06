@@ -148,7 +148,7 @@ public class MainActivity extends Activity {
         root.addView(btnTime);
 
         root.addView(label("提醒設定", 16, true));
-        root.addView(label("監控路線（用逗號分隔，留空代表全部）", 13, false));
+        root.addView(label("優先路線（站牌上所有路線都會顯示，這些排在最前面，「該出發了」也只看這些）", 13, false));
         etRoutes = input(Prefs.DEFAULT_ROUTES, false);
         etRoutes.setText(Prefs.routes(this));
         root.addView(etRoutes);
@@ -188,7 +188,7 @@ public class MainActivity extends Activity {
         root.addView(rgMode);
 
         cbStopNoBus = new CheckBox(this);
-        cbStopNoBus.setText("監控路線都沒有後續下山班次（全部 X）時自動停止");
+        cbStopNoBus.setText("站牌所有路線都沒有後續下山班次（全部 X）時自動停止");
         cbStopNoBus.setChecked(Prefs.stopWhenNoBus(this));
         root.addView(cbStopNoBus);
 
@@ -263,9 +263,9 @@ public class MainActivity extends Activity {
 
         List<Board.Row> rows = b.orderedRows(routes);
         for (Board.Row r : rows) {
-            int color = r.target ? 0 : 0xFF999999;
+            int color = r.noMoreBus() ? 0xFF999999 : 0;
             TableRow tr = new TableRow(this);
-            tr.addView(cell(r.route, r.target, color));
+            tr.addView(cell((r.target ? "★" : "") + r.route, r.target, color));
             tr.addView(cell(Eta.text(r.up), false, color));
             tr.addView(cell(Eta.text(r.down), r.target, color));
             boolean soon = r.target && r.down != null && r.down.active() && r.down.sec <= lead * 60;

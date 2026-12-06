@@ -138,7 +138,7 @@ public class MonitorService extends Service {
             // 連續兩次查詢都確認監控路線全部沒有後續下山班次，才自動停止，避免資料偶發錯誤造成誤停
             noBusCount = b.allNoMoreBus(routes) ? noBusCount + 1 : 0;
             if (stopNoBus && noBusCount >= 2) {
-                stopMonitor("公車監控自動結束", "監控路線今天都已沒有下山班次，已自動停止。\n" + b.ultra(routes));
+                stopMonitor("公車監控自動結束", "站牌所有路線今天都已沒有下山班次，已自動停止。\n" + b.ultra(routes));
                 return;
             }
             Board.Row go = b.leaveNow(routes, leadMin);
