@@ -17,13 +17,14 @@ import android.os.PowerManager;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * 前景服務：每分鐘讀取一次站牌，更新常駐通知，並依設定跳出提醒通知。
- * 啟動後達到設定分鐘數會自動停止，避免忘記關閉。
+ * 前景服務：每分鐘同時讀取上山、下山兩個站牌，更新常駐通知，
+ * 並依設定的間隔響鈴。下山預估時間落在出門所需時間內時，標示「該出發了」。
  */
 public class MonitorService extends Service {
 
@@ -31,26 +32,29 @@ public class MonitorService extends Service {
     public static final String ACTION_STOP = "tw.xingyi.busmonitor.STOP";
 
     private static final String CH_STATUS = "status";
-    private static final String CH_ALERT = "alert";
+    private static final String CH_ALERT = "alert2";
     private static final int ID_STATUS = 1;
     private static final int ID_ALERT = 2;
-    private static final long INTERVAL_MS = 60_000L;
+    private static final long POLL_MS = 60_000L;
 
     public static volatile boolean running = false;
 
     private Handler handler;
-    private BusScraper scraper;
+    private ExecutorService executor;
     private PowerManager.WakeLock wakeLock;
     private long startMs;
-    private boolean down;
+    private long lastRingMs;
     private String routes;
-    private int underMin;
+    private int leadMin;
+    private int ringEveryMin;
+    private boolean onlyLeave;
     private int maxMin;
 
     @Override
     public void onCreate() {
         super.onCreate();
         handler = new Handler(Looper.getMainLooper());
+        executor = Executors.newSingleThreadExecutor();
         createChannels(this);
     }
 
@@ -58,21 +62,20 @@ public class MonitorService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : null;
         if (ACTION_STOP.equals(action)) {
-            if (!running) {
-                // 服務剛被喚起只為了停止，仍需先進入前景再結束，避免系統判定逾時
-                goForeground(statusNotification("公車監控", "正在停止…"));
-            }
-            stopMonitor("公車監控已停止", Stops.name(Prefs.isDown(this)) + " 的每分鐘通知已關閉。");
+            if (!running) goForeground(statusNotification("公車監控", "正在停止…"));
+            stopMonitor("公車監控已停止", "行義路溫泉區的公車通知已關閉。");
             return START_NOT_STICKY;
         }
 
-        down = Prefs.isDown(this);
         routes = Prefs.routes(this);
-        underMin = Prefs.notifyUnderMin(this);
+        leadMin = Prefs.leadMin(this);
+        ringEveryMin = Prefs.ringEveryMin(this);
+        onlyLeave = Prefs.onlyWhenLeave(this);
         maxMin = Prefs.maxRunMin(this);
         startMs = System.currentTimeMillis();
+        lastRingMs = 0;
 
-        goForeground(statusNotification("🚌 " + Stops.name(down), "正在讀取即時動態…"));
+        goForeground(statusNotification("🚌 行義路溫泉區", "正在讀取即時動態…"));
         running = true;
 
         if (wakeLock == null) {
@@ -80,10 +83,8 @@ public class MonitorService extends Service {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "XingyiBus:monitor");
             wakeLock.setReferenceCounted(false);
         }
-        long lockMs = (maxMin > 0 ? maxMin + 2 : 180) * 60_000L;
-        wakeLock.acquire(lockMs);
+        wakeLock.acquire((maxMin > 0 ? maxMin + 2 : 180) * 60_000L);
 
-        if (scraper == null) scraper = new BusScraper(this);
         handler.removeCallbacks(tick);
         handler.post(tick);
         return START_NOT_STICKY;
@@ -101,35 +102,45 @@ public class MonitorService extends Service {
         @Override
         public void run() {
             if (!running) return;
-            long elapsed = System.currentTimeMillis() - startMs;
-            if (maxMin > 0 && elapsed >= maxMin * 60_000L) {
-                stopMonitor("公車監控自動結束",
-                        Stops.name(down) + " 已達設定上限（" + maxMin + " 分鐘），已自動關閉。");
+            if (maxMin > 0 && System.currentTimeMillis() - startMs >= maxMin * 60_000L) {
+                stopMonitor("公車監控自動結束", "已達設定上限（" + maxMin + " 分鐘），已自動關閉。");
                 return;
             }
-            scraper.fetch(Stops.url(down), MonitorService.this::onResult);
-            handler.postDelayed(this, INTERVAL_MS);
+            executor.execute(() -> {
+                Board b = BusApi.load();
+                handler.post(() -> onBoard(b));
+            });
+            handler.postDelayed(this, POLL_MS);
         }
     };
 
-    private void onResult(StopResult r) {
+    private void onBoard(Board b) {
         if (!running) return;
-        String time = r.updateTime.isEmpty() ? nowHms() : r.updateTime;
-        String title = "🚌 " + Stops.name(down) + "（" + time + "）";
+        String time = b.updateTime.isEmpty() ? nowHms() : b.updateTime;
+        String title;
         String body;
-        boolean alert;
-        if (r.error != null) {
-            body = "讀取失敗：" + r.error;
-            alert = false;
+        boolean leave = false;
+        if (b.error != null) {
+            title = "🚌 行義路溫泉區（" + time + "）";
+            body = "讀取失敗：" + b.error;
         } else {
-            List<BusInfo> list = BusFormat.filterAndSort(r.buses, routes);
-            body = BusFormat.lines(list, true);
-            if (r.warning != null) body = r.warning + "\n" + body;
-            alert = underMin <= 0 || BusFormat.anyWithin(list, underMin);
+            Board.Row go = b.leaveNow(routes, leadMin);
+            leave = go != null;
+            title = leave
+                    ? "🏃 該出發了！" + go.route + " 下山約 " + go.down.text + "（" + time + "）"
+                    : "🚌 行義路溫泉區（" + time + "）";
+            body = b.summary(routes);
         }
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.notify(ID_STATUS, statusNotification(title, body));
-        if (alert) nm.notify(ID_ALERT, alertNotification(title, body, true));
+
+        long now = System.currentTimeMillis();
+        boolean due = now - lastRingMs >= ringEveryMin * 60_000L - 5_000L;
+        boolean allowed = b.error == null && (!onlyLeave || leave);
+        if (due && allowed) {
+            lastRingMs = now;
+            nm.notify(ID_ALERT, alertNotification(title, body, true));
+        }
     }
 
     private void stopMonitor(String title, String message) {
@@ -146,10 +157,7 @@ public class MonitorService extends Service {
     public void onDestroy() {
         running = false;
         handler.removeCallbacksAndMessages(null);
-        if (scraper != null) {
-            scraper.destroy();
-            scraper = null;
-        }
+        executor.shutdownNow();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         super.onDestroy();
     }
@@ -165,10 +173,10 @@ public class MonitorService extends Service {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         NotificationChannel status = new NotificationChannel(CH_STATUS, "監控狀態（靜音常駐）",
                 NotificationManager.IMPORTANCE_LOW);
-        status.setDescription("顯示最新一次查詢結果，每分鐘更新");
-        NotificationChannel alert = new NotificationChannel(CH_ALERT, "到站提醒",
+        status.setDescription("顯示上山、下山最新到站時間，每分鐘更新");
+        NotificationChannel alert = new NotificationChannel(CH_ALERT, "響鈴提醒",
                 NotificationManager.IMPORTANCE_HIGH);
-        alert.setDescription("依設定每分鐘或有車即將到站時跳出提醒");
+        alert.setDescription("依設定的間隔，或該出發時響鈴提醒");
         nm.createNotificationChannel(status);
         nm.createNotificationChannel(alert);
     }

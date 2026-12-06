@@ -12,41 +12,46 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
+import android.widget.TableLayout;
+import android.widget.TableRow;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-/** 主畫面：切換方向、看即時到站列表、設定並啟動每分鐘通知。 */
+/** 主畫面：同時看上山、下山的即時到站，並設定出門提醒。 */
 public class MainActivity extends Activity {
 
     private static final long AUTO_REFRESH_MS = 30_000L;
+    private static final int COLOR_LEAVE = 0xFFFFF3B0;
+    private static final int COLOR_HEADER = 0xFFE3ECF8;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private BusScraper scraper;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
-    private RadioButton rbDown;
-    private RadioButton rbUp;
     private TextView tvStatus;
-    private TextView tvList;
+    private TextView tvLeave;
+    private TableLayout table;
     private EditText etRoutes;
-    private EditText etUnder;
+    private EditText etLead;
+    private EditText etRing;
     private EditText etMax;
+    private CheckBox cbOnlyLeave;
     private Button btnToggle;
-    private boolean loading;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         MonitorService.createChannels(this);
-        scraper = new BusScraper(this);
         setContentView(buildUi());
         askNotificationPermission();
     }
@@ -78,58 +83,57 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(16), dp(8), dp(16), dp(24));
 
-        root.addView(label("站牌方向", 16, true));
-        RadioGroup rg = new RadioGroup(this);
-        rbDown = new RadioButton(this);
-        rbDown.setId(View.generateViewId());
-        rbDown.setText("往山下（捷運石牌站、市區）");
-        rbUp = new RadioButton(this);
-        rbUp.setId(View.generateViewId());
-        rbUp.setText("往山上（惇敘工商、陽明山）");
-        rg.addView(rbDown);
-        rg.addView(rbUp);
-        boolean down = Prefs.isDown(this);
-        rg.check(down ? rbDown.getId() : rbUp.getId());
-        rg.setOnCheckedChangeListener((g, id) -> {
-            Prefs.saveDirection(this, id == rbDown.getId());
-            refresh();
-        });
-        root.addView(rg);
-
-        tvStatus = label("", 14, false);
+        root.addView(label("行義路溫泉區（舊站名行義路三）", 17, true));
+        tvStatus = label("讀取中…", 13, false);
         root.addView(tvStatus);
 
-        tvList = new TextView(this);
-        tvList.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        tvList.setLineSpacing(dp(4), 1f);
-        tvList.setPadding(dp(12), dp(12), dp(12), dp(12));
-        tvList.setBackgroundColor(0xFFF1F5FB);
-        tvList.setText("讀取中…");
-        root.addView(tvList);
+        tvLeave = new TextView(this);
+        tvLeave.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        tvLeave.setTypeface(Typeface.DEFAULT_BOLD);
+        tvLeave.setPadding(dp(10), dp(8), dp(10), dp(8));
+        tvLeave.setVisibility(View.GONE);
+        root.addView(tvLeave);
+
+        table = new TableLayout(this);
+        table.setStretchAllColumns(true);
+        root.addView(table);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         Button btnRefresh = new Button(this);
         btnRefresh.setText("重新整理");
         btnRefresh.setOnClickListener(v -> refresh());
-        Button btnWeb = new Button(this);
-        btnWeb.setText("開啟 5284 網頁");
-        btnWeb.setOnClickListener(v -> startActivity(
-                new Intent(Intent.ACTION_VIEW, Uri.parse(Stops.url(rbDown.isChecked())))));
+        Button btnUp = new Button(this);
+        btnUp.setText("5284 上山");
+        btnUp.setOnClickListener(v -> openWeb(false));
+        Button btnDown = new Button(this);
+        btnDown.setText("5284 下山");
+        btnDown.setOnClickListener(v -> openWeb(true));
         row.addView(btnRefresh);
-        row.addView(btnWeb);
+        row.addView(btnUp);
+        row.addView(btnDown);
         root.addView(row);
 
-        root.addView(label("通知設定", 16, true));
-        root.addView(label("指定路線（留空代表全部），例如：508, 612, 小8", 13, false));
-        etRoutes = input("全部路線", false);
+        root.addView(label("提醒設定", 16, true));
+        root.addView(label("監控路線（用逗號分隔，留空代表全部）", 13, false));
+        etRoutes = input(Prefs.DEFAULT_ROUTES, false);
         etRoutes.setText(Prefs.routes(this));
         root.addView(etRoutes);
 
-        root.addView(label("只在 N 分鐘內有車時才響鈴（0 代表每分鐘都響）", 13, false));
-        etUnder = input("0", true);
-        etUnder.setText(String.valueOf(Prefs.notifyUnderMin(this)));
-        root.addView(etUnder);
+        root.addView(label("出門走到站牌需要幾分鐘（下山預估在這之內就提醒出發）", 13, false));
+        etLead = input("20", true);
+        etLead.setText(String.valueOf(Prefs.leadMin(this)));
+        root.addView(etLead);
+
+        root.addView(label("每隔幾分鐘響鈴一次", 13, false));
+        etRing = input("1", true);
+        etRing.setText(String.valueOf(Prefs.ringEveryMin(this)));
+        root.addView(etRing);
+
+        cbOnlyLeave = new CheckBox(this);
+        cbOnlyLeave.setText("只在「該出發了」的時候才響鈴");
+        cbOnlyLeave.setChecked(Prefs.onlyWhenLeave(this));
+        root.addView(cbOnlyLeave);
 
         root.addView(label("啟動後幾分鐘自動停止（0 代表不自動停止）", 13, false));
         etMax = input("60", true);
@@ -144,15 +148,73 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(16);
         root.addView(btnToggle, lp);
 
-        TextView note = label("提示：啟動後即使關掉 App，通知列仍會每分鐘更新。"
-                + "若通知延遲，請到「設定 > 應用程式 > 行義路公車 > 電池」改為「不受限制」。"
-                + "資料來源：臺北市公車動態資訊系統（pda5284.gov.taipei）。", 12, false);
+        TextView note = label("說明：「下山」時間直接採用系統顯示的預估值。啟動後就算關掉 App，"
+                + "通知列也會每分鐘更新。若通知延遲，請到「設定 > 應用程式 > 行義路公車 > 電池」"
+                + "改為「不受限制」。資料來源：臺北市公車動態資訊系統（pda5284.gov.taipei）。", 12, false);
         note.setTextColor(0xFF666666);
         root.addView(note);
 
         ScrollView sv = new ScrollView(this);
         sv.addView(root);
         return sv;
+    }
+
+    private void openWeb(boolean down) {
+        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(BusApi.pageUrl(down))));
+    }
+
+    private TextView cell(String text, boolean bold, int color) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        t.setPadding(dp(8), dp(8), dp(8), dp(8));
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        if (color != 0) t.setTextColor(color);
+        return t;
+    }
+
+    private void render(Board b) {
+        table.removeAllViews();
+        if (b.error != null) {
+            tvStatus.setText("讀取失敗");
+            tvLeave.setVisibility(View.GONE);
+            TableRow r = new TableRow(this);
+            r.addView(cell(b.error, false, 0xFFB00020));
+            table.addView(r);
+            return;
+        }
+        tvStatus.setText("更新時間 " + b.updateTime + "（每 30 秒自動更新）");
+
+        String routes = etRoutes.getText().toString();
+        int lead = parseInt(etLead, 20);
+        Board.Row go = b.leaveNow(routes, lead);
+        if (go != null) {
+            tvLeave.setText("🏃 該出發了！" + go.route + " 下山約 " + go.down.text);
+            tvLeave.setBackgroundColor(COLOR_LEAVE);
+            tvLeave.setVisibility(View.VISIBLE);
+        } else {
+            tvLeave.setVisibility(View.GONE);
+        }
+
+        TableRow header = new TableRow(this);
+        header.setBackgroundColor(COLOR_HEADER);
+        header.addView(cell("路線", true, 0));
+        header.addView(cell("上山", true, 0));
+        header.addView(cell("下山", true, 0));
+        table.addView(header);
+
+        List<Board.Row> rows = b.orderedRows(routes);
+        for (Board.Row r : rows) {
+            int color = r.target ? 0 : 0xFF999999;
+            TableRow tr = new TableRow(this);
+            tr.addView(cell(r.route, r.target, color));
+            tr.addView(cell(Eta.text(r.up), false, color));
+            tr.addView(cell(Eta.text(r.down), r.target, color));
+            boolean soon = r.target && r.down != null && r.down.active() && r.down.sec <= lead * 60;
+            if (soon) tr.setBackgroundColor(COLOR_LEAVE);
+            table.addView(tr);
+        }
     }
 
     private int parseInt(EditText e, int def) {
@@ -166,40 +228,27 @@ public class MainActivity extends Activity {
     private void toggleMonitor() {
         if (MonitorService.running) {
             startService(new Intent(this, MonitorService.class).setAction(MonitorService.ACTION_STOP));
-            Toast.makeText(this, "已停止每分鐘通知", Toast.LENGTH_SHORT).show();
-            handler.postDelayed(this::updateToggle, 500);
+            Toast.makeText(this, "已停止通知", Toast.LENGTH_SHORT).show();
         } else {
-            Prefs.save(this, rbDown.isChecked(), etRoutes.getText().toString(),
-                    parseInt(etUnder, 0), parseInt(etMax, 60));
-            Intent i = new Intent(this, MonitorService.class).setAction(MonitorService.ACTION_START);
-            startForegroundService(i);
+            Prefs.save(this, etRoutes.getText().toString(), parseInt(etLead, 20),
+                    parseInt(etRing, 1), cbOnlyLeave.isChecked(), parseInt(etMax, 60));
+            startForegroundService(new Intent(this, MonitorService.class)
+                    .setAction(MonitorService.ACTION_START));
             Toast.makeText(this, "已啟動，請查看通知列", Toast.LENGTH_SHORT).show();
-            handler.postDelayed(this::updateToggle, 500);
         }
+        handler.postDelayed(this::updateToggle, 500);
     }
 
     private void updateToggle() {
-        btnToggle.setText(MonitorService.running ? "■ 停止每分鐘通知" : "▶ 開始每分鐘通知");
+        btnToggle.setText(MonitorService.running ? "■ 停止通知" : "▶ 開始通知");
     }
 
     private void refresh() {
-        loading = true;
-        final boolean down = rbDown.isChecked();
-        tvStatus.setText("正在讀取 " + Stops.name(down) + "…");
-        scraper.fetch(Stops.url(down), r -> {
-            loading = false;
-            if (isFinishing()) return;
-            if (r.error != null) {
-                tvStatus.setText("讀取失敗");
-                tvList.setText(r.error);
-                return;
-            }
-            String t = r.updateTime.isEmpty() ? "" : "（更新時間 " + r.updateTime + "）";
-            tvStatus.setText(Stops.name(down) + t);
-            List<BusInfo> list = BusFormat.filterAndSort(r.buses, etRoutes.getText().toString());
-            String text = BusFormat.lines(list, false);
-            if (r.warning != null) text = r.warning + "\n" + text;
-            tvList.setText(text);
+        executor.execute(() -> {
+            Board b = BusApi.load();
+            handler.post(() -> {
+                if (!isFinishing() && !isDestroyed()) render(b);
+            });
         });
     }
 
@@ -228,7 +277,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
-        if (scraper != null) scraper.destroy();
+        executor.shutdownNow();
         super.onDestroy();
     }
 
