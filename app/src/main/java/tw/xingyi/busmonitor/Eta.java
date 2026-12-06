@@ -47,6 +47,12 @@ public class Eta {
         return sec >= 0;
     }
 
+    /** 簡約格式：營運中顯示剩餘分鐘數，其他狀態顯示 -。 */
+    public static String compact(Eta e) {
+        if (e == null || !e.active()) return "-";
+        return String.valueOf(e.sec / 60);
+    }
+
     public static String text(Eta e) {
         return e == null ? "—" : e.text;
     }

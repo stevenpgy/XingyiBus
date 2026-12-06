@@ -6,7 +6,7 @@ import android.content.SharedPreferences;
 /** 使用者設定。 */
 public final class Prefs {
     private static final String FILE = "settings2";
-    public static final String DEFAULT_ROUTES = "508, 508區, 612, 小8";
+    public static final String DEFAULT_ROUTES = "508區, 536, 小36, 508";
 
     private Prefs() {
     }
@@ -15,9 +15,9 @@ public final class Prefs {
         return c.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
-    /** 要監控的路線，預設是上山到惇敘工商再折返的四條路線。 */
+    /** 要監控的路線。 */
     public static String routes(Context c) {
-        return sp(c).getString("routes", DEFAULT_ROUTES);
+        return sp(c).getString("routesV3", DEFAULT_ROUTES);
     }
 
     /** 出門走到站牌需要的分鐘數。 */
@@ -37,7 +37,7 @@ public final class Prefs {
 
     /** 啟動後幾分鐘自動停止，0 代表不自動停止。 */
     public static int maxRunMin(Context c) {
-        return sp(c).getInt("maxMin", 60);
+        return sp(c).getInt("maxMinV3", 0);
     }
 
     /** 是否使用預約開始時間。 */
@@ -45,13 +45,16 @@ public final class Prefs {
         return sp(c).getBoolean("useSchedule", true);
     }
 
-    /** 預約開始時間（一天中的第幾分鐘），預設 21:30。 */
-    public static int scheduleMinuteOfDay(Context c) {
-        return sp(c).getInt("scheduleMod", 21 * 60 + 30);
+    /** 預約開始時間的預設值：每次打開 App 都從 21:00 開始，不沿用上次選的時間。 */
+    public static final int DEFAULT_SCHEDULE_MOD = 21 * 60;
+
+    public static void saveUseSchedule(Context c, boolean use) {
+        sp(c).edit().putBoolean("useSchedule", use).apply();
     }
 
-    public static void saveSchedule(Context c, boolean use, int minuteOfDay) {
-        sp(c).edit().putBoolean("useSchedule", use).putInt("scheduleMod", minuteOfDay).apply();
+    /** 通知是否使用簡約內容，預設是。 */
+    public static boolean compact(Context c) {
+        return sp(c).getBoolean("compact", true);
     }
 
     /** 尚未觸發的預約時間（毫秒），0 代表沒有預約。 */
@@ -64,13 +67,14 @@ public final class Prefs {
     }
 
     public static void save(Context c, String routes, int leadMin, int ringEvery,
-                            boolean onlyLeave, int maxMin) {
+                            boolean onlyLeave, int maxMin, boolean compact) {
         sp(c).edit()
-                .putString("routes", routes == null ? "" : routes.trim())
+                .putString("routesV3", routes == null ? "" : routes.trim())
                 .putInt("leadMin", Math.max(1, leadMin))
                 .putInt("ringEveryV2", Math.max(1, ringEvery))
                 .putBoolean("onlyLeave", onlyLeave)
-                .putInt("maxMin", Math.max(0, maxMin))
+                .putInt("maxMinV3", Math.max(0, maxMin))
+                .putBoolean("compact", compact)
                 .apply();
     }
 }

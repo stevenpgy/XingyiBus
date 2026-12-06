@@ -49,6 +49,7 @@ public class MonitorService extends Service {
     private int ringEveryMin;
     private boolean onlyLeave;
     private int maxMin;
+    private boolean compact;
 
     @Override
     public void onCreate() {
@@ -74,6 +75,7 @@ public class MonitorService extends Service {
         ringEveryMin = Prefs.ringEveryMin(this);
         onlyLeave = Prefs.onlyWhenLeave(this);
         maxMin = Prefs.maxRunMin(this);
+        compact = Prefs.compact(this);
         startMs = System.currentTimeMillis();
         lastRingMs = 0;
 
@@ -131,7 +133,7 @@ public class MonitorService extends Service {
             title = leave
                     ? "🏃 該出發了！" + go.route + " 下山約 " + go.down.text + "（" + time + "）"
                     : "🚌 行義路溫泉區（" + time + "）";
-            body = b.summary(routes);
+            body = compact ? b.compact(routes) : b.summary(routes);
         }
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.notify(ID_STATUS, statusNotification(title, body));

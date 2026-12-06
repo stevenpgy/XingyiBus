@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     private EditText etMax;
     private CheckBox cbOnlyLeave;
     private CheckBox cbSchedule;
+    private CheckBox cbCompact;
     private Button btnTime;
     private int scheduleMod;
     private Button btnToggle;
@@ -125,11 +126,17 @@ public class MainActivity extends Activity {
         cbSchedule.setText("按下按鈕後先不通知，等到預約時間才開始");
         cbSchedule.setChecked(Prefs.useSchedule(this));
         cbSchedule.setOnCheckedChangeListener((b, checked) -> {
-            Prefs.saveSchedule(this, checked, scheduleMod);
+            Prefs.saveUseSchedule(this, checked);
             updateToggle();
         });
         root.addView(cbSchedule);
-        scheduleMod = Prefs.scheduleMinuteOfDay(this);
+        // 每次打開 App 預約時間都回到 21:00；若已有預約，顯示預約中的時間
+        scheduleMod = Prefs.DEFAULT_SCHEDULE_MOD;
+        if (Scheduler.isPending(this)) {
+            java.util.Calendar pc = java.util.Calendar.getInstance();
+            pc.setTimeInMillis(Prefs.scheduledAt(this));
+            scheduleMod = pc.get(java.util.Calendar.HOUR_OF_DAY) * 60 + pc.get(java.util.Calendar.MINUTE);
+        }
         btnTime = new Button(this);
         btnTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         btnTime.setOnClickListener(v -> pickTime());
@@ -156,8 +163,13 @@ public class MainActivity extends Activity {
         cbOnlyLeave.setChecked(Prefs.onlyWhenLeave(this));
         root.addView(cbOnlyLeave);
 
+        cbCompact = new CheckBox(this);
+        cbCompact.setText("通知使用簡約內容，例如 508區(4:9); 536(12:16)");
+        cbCompact.setChecked(Prefs.compact(this));
+        root.addView(cbCompact);
+
         root.addView(label("啟動後幾分鐘自動停止（0 代表不自動停止）", 13, false));
-        etMax = input("60", true);
+        etMax = input("0", true);
         etMax.setText(String.valueOf(Prefs.maxRunMin(this)));
         root.addView(etMax);
 
@@ -253,7 +265,6 @@ public class MainActivity extends Activity {
     private void pickTime() {
         new TimePickerDialog(this, (view, h, m) -> {
             scheduleMod = h * 60 + m;
-            Prefs.saveSchedule(this, cbSchedule.isChecked(), scheduleMod);
             updateToggle();
         }, scheduleMod / 60, scheduleMod % 60, true).show();
     }
@@ -267,9 +278,16 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "已取消預約", Toast.LENGTH_SHORT).show();
         } else {
             Prefs.save(this, etRoutes.getText().toString(), parseInt(etLead, 20),
-                    parseInt(etRing, 3), cbOnlyLeave.isChecked(), parseInt(etMax, 60));
-            Prefs.saveSchedule(this, cbSchedule.isChecked(), scheduleMod);
-            if (cbSchedule.isChecked()) {
+                    parseInt(etRing, 3), cbOnlyLeave.isChecked(), parseInt(etMax, 0),
+                    cbCompact.isChecked());
+            Prefs.saveUseSchedule(this, cbSchedule.isChecked());
+            boolean past = Scheduler.isPast(scheduleMod / 60, scheduleMod % 60);
+            if (cbSchedule.isChecked() && past) {
+                startForegroundService(new Intent(this, MonitorService.class)
+                        .setAction(MonitorService.ACTION_START));
+                Toast.makeText(this, "今天 " + hhmm(scheduleMod) + " 已經過了，立即開始通知",
+                        Toast.LENGTH_LONG).show();
+            } else if (cbSchedule.isChecked()) {
                 if (!Scheduler.canSchedule(this)) {
                     Toast.makeText(this, "請先允許「鬧鐘與提醒」權限，再按一次預約", Toast.LENGTH_LONG).show();
                     try {
@@ -299,8 +317,10 @@ public class MainActivity extends Activity {
             btnToggle.setText("■ 停止通知");
         } else if (Scheduler.isPending(this)) {
             btnToggle.setText("■ 取消預約（" + Scheduler.describe(Prefs.scheduledAt(this)) + "）");
+        } else if (cbSchedule.isChecked() && Scheduler.isPast(scheduleMod / 60, scheduleMod % 60)) {
+            btnToggle.setText("▶ 立即開始通知（今天 " + hhmm(scheduleMod) + " 已過）");
         } else if (cbSchedule.isChecked()) {
-            btnToggle.setText("▶ 預約通知（" + hhmm(scheduleMod) + " 開始）");
+            btnToggle.setText("▶ 預約通知（今天 " + hhmm(scheduleMod) + " 開始）");
         } else {
             btnToggle.setText("▶ 立即開始通知");
         }

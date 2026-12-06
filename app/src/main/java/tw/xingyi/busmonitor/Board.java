@@ -65,6 +65,18 @@ public class Board {
         return best;
     }
 
+    /** 簡約內容，例如：508區(4:9); 536(12:16)，括號內是上山:下山的剩餘分鐘。 */
+    public String compact(String routesCsv) {
+        StringBuilder sb = new StringBuilder();
+        for (Row r : orderedRows(routesCsv)) {
+            if (!r.target) continue;
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(r.route).append('(').append(Eta.compact(r.up)).append(':')
+                    .append(Eta.compact(r.down)).append(')');
+        }
+        return sb.length() == 0 ? "目前查不到監控路線的資料。" : sb.toString();
+    }
+
     public String summary(String routesCsv) {
         StringBuilder sb = new StringBuilder();
         for (Row r : orderedRows(routesCsv)) {

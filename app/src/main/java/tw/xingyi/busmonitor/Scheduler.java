@@ -24,16 +24,13 @@ public final class Scheduler {
     private Scheduler() {
     }
 
-    /** 計算下一次的預約時間：今天還沒到就用今天，已經過了就排到明天。 */
-    public static long nextTrigger(int hour, int minute) {
+    /** 計算今天的預約時間。一律排在當天，不會自動延到隔天。 */
+    public static long todayAt(int hour, int minute) {
         Calendar c = Calendar.getInstance();
         c.set(Calendar.HOUR_OF_DAY, hour);
         c.set(Calendar.MINUTE, minute);
         c.set(Calendar.SECOND, 0);
         c.set(Calendar.MILLISECOND, 0);
-        if (c.getTimeInMillis() <= System.currentTimeMillis() + 5_000L) {
-            c.add(Calendar.DAY_OF_MONTH, 1);
-        }
         return c.getTimeInMillis();
     }
 
@@ -56,9 +53,14 @@ public final class Scheduler {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    /** 設定預約，回傳實際觸發時間（毫秒）。 */
+    /** 今天的這個時間是否已經過了（含 5 秒緩衝）。 */
+    public static boolean isPast(int hour, int minute) {
+        return todayAt(hour, minute) <= System.currentTimeMillis() + 5_000L;
+    }
+
+    /** 設定今天的預約，回傳實際觸發時間（毫秒）。呼叫前請先用 isPast 檢查。 */
     public static long schedule(Context ctx, int hour, int minute) {
-        long at = nextTrigger(hour, minute);
+        long at = todayAt(hour, minute);
         AlarmManager am = ctx.getSystemService(AlarmManager.class);
         am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, openAppIntent(ctx)), startIntent(ctx));
         Prefs.setScheduledAt(ctx, at);
