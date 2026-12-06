@@ -52,6 +52,7 @@ public class MainActivity extends Activity {
     private EditText etMax;
     private CheckBox cbOnlyLeave;
     private CheckBox cbSchedule;
+    private CheckBox cbStopNoBus;
     private RadioButton rbFull;
     private RadioButton rbCompact;
     private RadioButton rbUltra;
@@ -186,6 +187,11 @@ public class MainActivity extends Activity {
                 : mode == Prefs.MODE_ULTRA ? rbUltra.getId() : rbCompact.getId());
         root.addView(rgMode);
 
+        cbStopNoBus = new CheckBox(this);
+        cbStopNoBus.setText("監控路線都沒有後續下山班次（全部 X）時自動停止");
+        cbStopNoBus.setChecked(Prefs.stopWhenNoBus(this));
+        root.addView(cbStopNoBus);
+
         root.addView(label("啟動後幾分鐘自動停止（0 代表不自動停止）", 13, false));
         etMax = input("0", true);
         etMax.setText(String.valueOf(Prefs.maxRunMin(this)));
@@ -303,7 +309,7 @@ public class MainActivity extends Activity {
         } else {
             Prefs.save(this, etRoutes.getText().toString(), parseInt(etLead, 20),
                     parseInt(etRing, 3), cbOnlyLeave.isChecked(), parseInt(etMax, 0),
-                    selectedMode());
+                    selectedMode(), cbStopNoBus.isChecked());
             Prefs.saveUseSchedule(this, cbSchedule.isChecked());
             boolean past = Scheduler.isPast(scheduleMod / 60, scheduleMod % 60);
             if (cbSchedule.isChecked() && past) {

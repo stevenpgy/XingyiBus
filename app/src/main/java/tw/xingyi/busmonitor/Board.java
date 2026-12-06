@@ -88,6 +88,17 @@ public class Board {
         return best;
     }
 
+    /** 所有監控路線（至少一條有資料）的下山方向都已經沒有後續班次。 */
+    public boolean allNoMoreBus(String routesCsv) {
+        int n = 0;
+        for (Row r : orderedRows(routesCsv)) {
+            if (!r.target) continue;
+            if (!r.noMoreBus()) return false;
+            n++;
+        }
+        return n > 0;
+    }
+
     /** 簡約內容，例如：508區(4:9); 536(12:16)，括號內是上山:下山的剩餘分鐘。 */
     public String compact(String routesCsv) {
         StringBuilder sb = new StringBuilder();

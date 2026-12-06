@@ -71,8 +71,13 @@ public final class Prefs {
         sp(c).edit().putLong("scheduledAt", at).apply();
     }
 
+    /** 監控路線都沒有後續下山班次時自動停止，預設開啟。 */
+    public static boolean stopWhenNoBus(Context c) {
+        return sp(c).getBoolean("stopNoBus", true);
+    }
+
     public static void save(Context c, String routes, int leadMin, int ringEvery,
-                            boolean onlyLeave, int maxMin, int notifyMode) {
+                            boolean onlyLeave, int maxMin, int notifyMode, boolean stopNoBus) {
         sp(c).edit()
                 .putString("routesV3", routes == null ? "" : routes.trim())
                 .putInt("leadMin", Math.max(1, leadMin))
@@ -80,6 +85,7 @@ public final class Prefs {
                 .putBoolean("onlyLeave", onlyLeave)
                 .putInt("maxMinV3", Math.max(0, maxMin))
                 .putInt("notifyMode", notifyMode)
+                .putBoolean("stopNoBus", stopNoBus)
                 .apply();
     }
 }

@@ -51,6 +51,8 @@ public class MonitorService extends Service {
     private boolean onlyLeave;
     private int maxMin;
     private int mode;
+    private boolean stopNoBus;
+    private int noBusCount;
 
     @Override
     public void onCreate() {
@@ -77,6 +79,8 @@ public class MonitorService extends Service {
         onlyLeave = Prefs.onlyWhenLeave(this);
         maxMin = Prefs.maxRunMin(this);
         mode = Prefs.notifyMode(this);
+        stopNoBus = Prefs.stopWhenNoBus(this);
+        noBusCount = 0;
         startMs = System.currentTimeMillis();
         lastRingMs = 0;
 
@@ -131,6 +135,12 @@ public class MonitorService extends Service {
             title = "🚌 行義路溫泉區（" + time + "）";
             body = "讀取失敗：" + b.error;
         } else {
+            // 連續兩次查詢都確認監控路線全部沒有後續下山班次，才自動停止，避免資料偶發錯誤造成誤停
+            noBusCount = b.allNoMoreBus(routes) ? noBusCount + 1 : 0;
+            if (stopNoBus && noBusCount >= 2) {
+                stopMonitor("公車監控自動結束", "監控路線今天都已沒有下山班次，已自動停止。\n" + b.ultra(routes));
+                return;
+            }
             Board.Row go = b.leaveNow(routes, leadMin);
             leave = go != null;
             // 超簡模式不顯示「該出發了」的訊息（響鈴規則不變）
