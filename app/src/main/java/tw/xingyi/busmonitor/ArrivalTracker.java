@@ -137,6 +137,8 @@ public final class ArrivalTracker {
             if (session != null) {
                 Integer old = session.get(route);
                 if (old == null || m > old) session.put(route, m);
+                // 暫存進行中的紀錄，即使 App 被系統強制結束也不會遺失
+                data.put("cur", sessionJson());
             }
         } catch (Exception ignored) {
             // 記錄失敗不影響查詢與通知
@@ -160,6 +162,7 @@ public final class ArrivalTracker {
     // ===== 開啟期間（通知開始到停止） =====
 
     public void startSession(long now) {
+        finalizeOrphan();
         session = new HashMap<>();
         sessionDay = serviceDay(now);
     }
@@ -167,19 +170,37 @@ public final class ArrivalTracker {
     public void endSession() {
         if (session == null) return;
         try {
-            if (!session.isEmpty()) {
-                JSONObject s = new JSONObject();
-                s.put("d", sessionDay);
-                JSONObject r = new JSONObject();
-                for (Map.Entry<String, Integer> e : session.entrySet()) r.put(e.getKey(), e.getValue());
-                s.put("r", r);
-                data.getJSONArray("sessions").put(s);
-            }
+            if (!session.isEmpty()) data.getJSONArray("sessions").put(sessionJson());
+            data.remove("cur");
         } catch (Exception ignored) {
             // 略過
         }
         session = null;
         save();
+    }
+
+    private JSONObject sessionJson() throws Exception {
+        JSONObject s = new JSONObject();
+        s.put("d", sessionDay);
+        JSONObject r = new JSONObject();
+        for (Map.Entry<String, Integer> e : session.entrySet()) r.put(e.getKey(), e.getValue());
+        s.put("r", r);
+        return s;
+    }
+
+    /** 上一次通知被系統強制結束、沒有正常存檔時，把暫存的紀錄補存進去。 */
+    private void finalizeOrphan() {
+        try {
+            JSONObject cur = data.optJSONObject("cur");
+            if (cur != null && session == null) {
+                JSONObject r = cur.optJSONObject("r");
+                if (r != null && r.length() > 0) data.getJSONArray("sessions").put(cur);
+                data.remove("cur");
+                save();
+            }
+        } catch (Exception ignored) {
+            // 略過
+        }
     }
 
     // ===== 統計 =====
