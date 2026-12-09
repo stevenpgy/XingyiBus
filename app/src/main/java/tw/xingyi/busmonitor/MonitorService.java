@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.os.Build;
@@ -39,6 +40,9 @@ public class MonitorService extends Service {
     private static final long WAKE_MS = 5 * 60_000L;
 
     public static volatile boolean running = false;
+    /** 目前實際的響鈴間隔（分鐘），給主畫面顯示用。 */
+    public static volatile int currentRingMin = 0;
+    private static final long DECREMENT_STEP_MS = 30 * 60_000L;
 
     private Handler handler;
     private ExecutorService executor;
@@ -53,6 +57,44 @@ public class MonitorService extends Service {
     private int mode;
     private boolean stopNoBus;
     private int noBusCount;
+    private boolean decrement;
+    /** 遞減的起算時間：開始通知時，或使用者修改間隔時重新起算。 */
+    private long ringBaseMs;
+    private ArrivalTracker tracker;
+
+    /** 畫面上修改設定時立即套用，不必重新開始通知。 */
+    private final SharedPreferences.OnSharedPreferenceChangeListener prefListener = (sp, key) -> {
+        if (!running || key == null) return;
+        switch (key) {
+            case Prefs.K_RING:
+            case Prefs.K_DECREMENT:
+                ringEveryMin = Prefs.ringEveryMin(this);
+                decrement = Prefs.ringDecrement(this);
+                ringBaseMs = System.currentTimeMillis();
+                currentRingMin = currentInterval(ringBaseMs);
+                break;
+            case Prefs.K_ROUTES:
+                routes = Prefs.routes(this);
+                break;
+            case Prefs.K_LEAD:
+                leadMin = Prefs.leadMin(this);
+                break;
+            case Prefs.K_ONLY_LEAVE:
+                onlyLeave = Prefs.onlyWhenLeave(this);
+                break;
+            case Prefs.K_MAX:
+                maxMin = Prefs.maxRunMin(this);
+                break;
+            case Prefs.K_MODE:
+                mode = Prefs.notifyMode(this);
+                break;
+            case Prefs.K_STOP_NO_BUS:
+                stopNoBus = Prefs.stopWhenNoBus(this);
+                break;
+            default:
+                break;
+        }
+    };
 
     @Override
     public void onCreate() {
@@ -60,6 +102,16 @@ public class MonitorService extends Service {
         handler = new Handler(Looper.getMainLooper());
         executor = Executors.newSingleThreadExecutor();
         createChannels(this);
+        tracker = ArrivalTracker.get(this);
+        Prefs.sp(this).registerOnSharedPreferenceChangeListener(prefListener);
+    }
+
+    /** 實際響鈴間隔：開啟遞減時，每 30 分鐘減 1 分鐘，最低 1 分鐘。 */
+    private int currentInterval(long now) {
+        int base = Math.max(1, ringEveryMin);
+        if (!decrement) return base;
+        int steps = (int) ((now - ringBaseMs) / DECREMENT_STEP_MS);
+        return Math.max(1, base - Math.max(0, steps));
     }
 
     @Override
@@ -81,8 +133,13 @@ public class MonitorService extends Service {
         mode = Prefs.notifyMode(this);
         stopNoBus = Prefs.stopWhenNoBus(this);
         noBusCount = 0;
+        decrement = Prefs.ringDecrement(this);
         startMs = System.currentTimeMillis();
+        ringBaseMs = startMs;
+        currentRingMin = currentInterval(startMs);
         lastRingMs = 0;
+        if (running) tracker.endSession();
+        tracker.startSession(startMs);
 
         goForeground(statusNotification("🚌 行義路溫泉區", "正在讀取即時動態…"));
         running = true;
@@ -127,6 +184,8 @@ public class MonitorService extends Service {
 
     private void onBoard(Board b) {
         if (!running) return;
+        // 先記錄到站，再判斷是否自動停止，確保最後一班與「末班車已過」都有記到
+        tracker.observe(b, System.currentTimeMillis());
         String time = b.updateTime.isEmpty() ? nowHms() : b.updateTime;
         String title;
         String body;
@@ -155,7 +214,9 @@ public class MonitorService extends Service {
         nm.notify(ID_STATUS, statusNotification(title, body));
 
         long now = System.currentTimeMillis();
-        boolean due = now - lastRingMs >= ringEveryMin * 60_000L - 5_000L;
+        int interval = currentInterval(now);
+        currentRingMin = interval;
+        boolean due = now - lastRingMs >= interval * 60_000L - 5_000L;
         boolean allowed = b.error == null && (!onlyLeave || leave);
         if (due && allowed) {
             lastRingMs = now;
@@ -164,6 +225,7 @@ public class MonitorService extends Service {
     }
 
     private void stopMonitor(String title, String message) {
+        if (running) tracker.endSession();
         running = false;
         handler.removeCallbacks(tick);
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
@@ -175,7 +237,10 @@ public class MonitorService extends Service {
 
     @Override
     public void onDestroy() {
+        if (running) tracker.endSession();
         running = false;
+        currentRingMin = 0;
+        Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(prefListener);
         handler.removeCallbacksAndMessages(null);
         executor.shutdownNow();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();

@@ -11,7 +11,7 @@ public final class Prefs {
     private Prefs() {
     }
 
-    private static SharedPreferences sp(Context c) {
+    static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
@@ -75,6 +75,40 @@ public final class Prefs {
     public static boolean stopWhenNoBus(Context c) {
         return sp(c).getBoolean("stopNoBus", true);
     }
+
+    /** 每半小時把響鈴間隔減 1 分鐘（最低 1 分鐘），預設開啟。 */
+    public static boolean ringDecrement(Context c) {
+        return sp(c).getBoolean("ringDecrement", true);
+    }
+
+    /** 最晚班次統計的天數，預設 7 天。 */
+    public static int statDays(Context c) {
+        return Math.max(1, sp(c).getInt("statDays", 7));
+    }
+
+    // ===== 單項即時儲存：畫面上一修改就寫入，執行中的通知服務會立即套用 =====
+
+    public static void putInt(Context c, String key, int v) {
+        sp(c).edit().putInt(key, v).apply();
+    }
+
+    public static void putBool(Context c, String key, boolean v) {
+        sp(c).edit().putBoolean(key, v).apply();
+    }
+
+    public static void putString(Context c, String key, String v) {
+        sp(c).edit().putString(key, v == null ? "" : v.trim()).apply();
+    }
+
+    public static final String K_ROUTES = "routesV3";
+    public static final String K_LEAD = "leadMin";
+    public static final String K_RING = "ringEveryV2";
+    public static final String K_ONLY_LEAVE = "onlyLeave";
+    public static final String K_MAX = "maxMinV3";
+    public static final String K_MODE = "notifyModeV2";
+    public static final String K_STOP_NO_BUS = "stopNoBus";
+    public static final String K_DECREMENT = "ringDecrement";
+    public static final String K_STAT_DAYS = "statDays";
 
     public static void save(Context c, String routes, int leadMin, int ringEvery,
                             boolean onlyLeave, int maxMin, int notifyMode, boolean stopNoBus) {

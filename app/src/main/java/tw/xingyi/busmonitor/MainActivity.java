@@ -12,6 +12,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -32,6 +34,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /** 主畫面：同時看上山、下山的即時到站，並設定出門提醒。 */
 public class MainActivity extends Activity {
@@ -53,18 +56,26 @@ public class MainActivity extends Activity {
     private CheckBox cbOnlyLeave;
     private CheckBox cbSchedule;
     private CheckBox cbStopNoBus;
+    private RadioGroup rgMode;
     private RadioButton rbFull;
     private RadioButton rbCompact;
     private RadioButton rbUltra;
     private Button btnTime;
     private int scheduleMod;
     private Button btnToggle;
+    private CheckBox cbDecrement;
+    private EditText etDays;
+    private TextView tvStatsTop;
+    private TableLayout statsTable;
+    private ArrivalTracker tracker;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         MonitorService.createChannels(this);
+        tracker = ArrivalTracker.get(this);
         setContentView(buildUi());
+        installLiveSave();
         askNotificationPermission();
     }
 
@@ -126,6 +137,21 @@ public class MainActivity extends Activity {
         row.addView(btnDown);
         root.addView(row);
 
+        root.addView(label("最晚班次統計（下山）", 16, true));
+        tvStatsTop = label("", 14, true);
+        root.addView(tvStatsTop);
+        statsTable = new TableLayout(this);
+        statsTable.setStretchAllColumns(true);
+        root.addView(statsTable);
+        root.addView(label("統計天數（預設 7 天）", 13, false));
+        etDays = input("7", true);
+        etDays.setText(String.valueOf(Prefs.statDays(this)));
+        root.addView(etDays);
+        TextView statsNote = label("「每日最晚」只採計當天有看到「末班車已過」的日子；「開啟期間最晚」是每次通知"
+                + "從開始到停止之間，各路線最後一次到站的時間。只有 App 運作時看到的車才會記錄。", 12, false);
+        statsNote.setTextColor(0xFF666666);
+        root.addView(statsNote);
+
         root.addView(label("預約開始時間", 16, true));
         cbSchedule = new CheckBox(this);
         cbSchedule.setText("按下按鈕後先不通知，等到預約時間才開始");
@@ -163,13 +189,18 @@ public class MainActivity extends Activity {
         etRing.setText(String.valueOf(Prefs.ringEveryMin(this)));
         root.addView(etRing);
 
+        cbDecrement = new CheckBox(this);
+        cbDecrement.setText("開始通知後，每半小時響鈴間隔減 1 分鐘（最低 1 分鐘）");
+        cbDecrement.setChecked(Prefs.ringDecrement(this));
+        root.addView(cbDecrement);
+
         cbOnlyLeave = new CheckBox(this);
         cbOnlyLeave.setText("只在「該出發了」的時候才響鈴");
         cbOnlyLeave.setChecked(Prefs.onlyWhenLeave(this));
         root.addView(cbOnlyLeave);
 
         root.addView(label("通知內容模式", 13, false));
-        RadioGroup rgMode = new RadioGroup(this);
+        rgMode = new RadioGroup(this);
         rbFull = new RadioButton(this);
         rbFull.setId(View.generateViewId());
         rbFull.setText("一般：每條路線一行，含「該出發了」");
@@ -241,7 +272,11 @@ public class MainActivity extends Activity {
             table.addView(r);
             return;
         }
-        tvStatus.setText("更新時間 " + b.updateTime + "（每 30 秒自動更新）");
+        tracker.observe(b, System.currentTimeMillis());
+        renderStats();
+        String ring = MonitorService.running && MonitorService.currentRingMin > 0
+                ? "｜通知中，目前每 " + MonitorService.currentRingMin + " 分鐘響一次" : "";
+        tvStatus.setText("更新時間 " + b.updateTime + "（每 30 秒自動更新）" + ring);
 
         String routes = etRoutes.getText().toString();
         int lead = parseInt(etLead, 20);
@@ -272,6 +307,91 @@ public class MainActivity extends Activity {
             if (soon) tr.setBackgroundColor(COLOR_LEAVE);
             table.addView(tr);
         }
+    }
+
+    private void renderStats() {
+        int days = Prefs.statDays(this);
+        List<ArrivalTracker.Stat> list = tracker.stats(days, System.currentTimeMillis());
+        statsTable.removeAllViews();
+        if (list.isEmpty()) {
+            tvStatsTop.setText("資料累積中：App 運作期間看到車子到站，就會開始記錄。");
+            return;
+        }
+        ArrivalTracker.Stat top = list.get(0);
+        if (top.dailyAvg() != null) {
+            tvStatsTop.setText("過去 " + days + " 天，最晚通過的是 " + top.route + "，平均約 "
+                    + ArrivalTracker.fmt(top.dailyAvg()));
+        } else {
+            tvStatsTop.setText("「每日最晚」還需要累積資料（要看到末班車已過才算一天）。");
+        }
+        TableRow header = new TableRow(this);
+        header.setBackgroundColor(COLOR_HEADER);
+        header.addView(cell("路線", true, 0));
+        header.addView(cell("每日最晚", true, 0));
+        header.addView(cell("開啟期間最晚", true, 0));
+        statsTable.addView(header);
+        for (ArrivalTracker.Stat st : list) {
+            TableRow tr = new TableRow(this);
+            tr.addView(cell(st.route, false, 0));
+            tr.addView(cell(st.dailyAvg() == null ? "—"
+                    : ArrivalTracker.fmt(st.dailyAvg()) + "（" + st.dailyN + "天）", false, 0));
+            tr.addView(cell(st.sessAvg() == null ? "—"
+                    : ArrivalTracker.fmt(st.sessAvg()) + "（" + st.sessN + "次）", false, 0));
+            statsTable.addView(tr);
+        }
+    }
+
+    private void watch(EditText e, Consumer<String> onChange) {
+        e.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                onChange.accept(s.toString().trim());
+            }
+        });
+    }
+
+    private static Integer toInt(String s) {
+        try {
+            return Integer.parseInt(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** 每項設定一修改就立即儲存；通知執行中時，服務會馬上套用新設定。 */
+    private void installLiveSave() {
+        watch(etRing, v -> {
+            Integer n = toInt(v);
+            if (n != null && n >= 1) Prefs.putInt(this, Prefs.K_RING, n);
+        });
+        watch(etLead, v -> {
+            Integer n = toInt(v);
+            if (n != null && n >= 1) Prefs.putInt(this, Prefs.K_LEAD, n);
+        });
+        watch(etMax, v -> {
+            Integer n = toInt(v);
+            if (n != null && n >= 0) Prefs.putInt(this, Prefs.K_MAX, n);
+        });
+        watch(etRoutes, v -> Prefs.putString(this, Prefs.K_ROUTES, v));
+        watch(etDays, v -> {
+            Integer n = toInt(v);
+            if (n != null && n >= 1) {
+                Prefs.putInt(this, Prefs.K_STAT_DAYS, n);
+                renderStats();
+            }
+        });
+        cbDecrement.setOnCheckedChangeListener((b, c) -> Prefs.putBool(this, Prefs.K_DECREMENT, c));
+        cbOnlyLeave.setOnCheckedChangeListener((b, c) -> Prefs.putBool(this, Prefs.K_ONLY_LEAVE, c));
+        cbStopNoBus.setOnCheckedChangeListener((b, c) -> Prefs.putBool(this, Prefs.K_STOP_NO_BUS, c));
+        rgMode.setOnCheckedChangeListener((g, id) -> Prefs.putInt(this, Prefs.K_MODE, selectedMode()));
     }
 
     private int parseInt(EditText e, int def) {
@@ -377,6 +497,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updateToggle();
+        renderStats();
         handler.removeCallbacks(autoRefresh);
         handler.post(autoRefresh);
     }
