@@ -287,7 +287,8 @@ public class MainActivity extends Activity {
         etDays.setText(String.valueOf(Prefs.statDays(this)));
         root.addView(etDays);
         TextView statsNote = label("「每日最晚」只採計當天有看到「末班車已過」的日子；「開啟期間最晚」是每次通知"
-                + "從開始到停止之間，各路線最後一次到站的時間。只有 App 運作時看到的車才會記錄。", 12, false);
+                + "從開始到停止之間，各路線最後一次到站的時間；「平均班距」是同一路線前後兩班車實際到站的間隔，"
+                + "只採計 App 在兩班之間持續查詢的情況。只有 App 運作時看到的車才會記錄。", 12, false);
         statsNote.setTextColor(0xFF666666);
         root.addView(statsNote);
 
@@ -304,6 +305,14 @@ public class MainActivity extends Activity {
 
     private void openWeb(boolean down) {
         startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(BusApi.pageUrl(down))));
+    }
+
+    /** 統計表用較小的字，四欄才放得下。 */
+    private TextView scell(String text, boolean bold, int color) {
+        TextView t = cell(text, bold, color);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        t.setPadding(dp(4), dp(6), dp(4), dp(6));
+        return t;
     }
 
     private TextView cell(String text, boolean bold, int color) {
@@ -383,17 +392,20 @@ public class MainActivity extends Activity {
         }
         TableRow header = new TableRow(this);
         header.setBackgroundColor(COLOR_HEADER);
-        header.addView(cell("路線", true, 0));
-        header.addView(cell("每日最晚", true, 0));
-        header.addView(cell("開啟期間最晚", true, 0));
+        header.addView(scell("路線", true, 0));
+        header.addView(scell("每日最晚", true, 0));
+        header.addView(scell("開啟期間最晚", true, 0));
+        header.addView(scell("平均班距", true, 0));
         statsTable.addView(header);
         for (ArrivalTracker.Stat st : list) {
             TableRow tr = new TableRow(this);
-            tr.addView(cell(st.route, false, 0));
-            tr.addView(cell(st.dailyAvg() == null ? "—"
+            tr.addView(scell(st.route, false, 0));
+            tr.addView(scell(st.dailyAvg() == null ? "—"
                     : ArrivalTracker.fmt(st.dailyAvg()) + "（" + st.dailyN + "天）", false, 0));
-            tr.addView(cell(st.sessAvg() == null ? "—"
+            tr.addView(scell(st.sessAvg() == null ? "—"
                     : ArrivalTracker.fmt(st.sessAvg()) + "（" + st.sessN + "次）", false, 0));
+            tr.addView(scell(st.headwayMin() == null ? "—"
+                    : st.headwayMin() + "分（" + st.hwN + "筆）", false, 0));
             statsTable.addView(tr);
         }
     }

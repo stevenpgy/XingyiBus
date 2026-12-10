@@ -54,6 +54,10 @@ public final class ArrivalTracker {
     private final Map<String, Eta> prevDown = new HashMap<>();
     private final Map<String, Long> prevTime = new HashMap<>();
     private final Map<String, Long> lastArrival = new HashMap<>();
+    /** 班距用：上一班的到站時刻；中間若有超過 5 分鐘沒查詢（可能漏看班次）就清除。 */
+    private final Map<String, Long> hwLast = new HashMap<>();
+    private static final long HW_MIN_MS = 60_000L;
+    private static final long HW_MAX_MS = 180 * 60_000L;
     private Map<String, Integer> session;
     private String sessionDay;
 
@@ -95,6 +99,7 @@ public final class ArrivalTracker {
             Eta cur = e.getValue()[Board.DOWN];
             Eta prev = prevDown.get(route);
             Long pt = prevTime.get(route);
+            if (pt == null || now - pt > MAX_GAP_MS) hwLast.remove(route);
             if (prev != null && pt != null && now - pt <= MAX_GAP_MS && now > pt
                     && prev.active() && prev.sec <= SOON_SEC) {
                 boolean gone = cur == null || !cur.active() || cur.sec > prev.sec + 120;
@@ -103,6 +108,11 @@ public final class ArrivalTracker {
                     Long last = lastArrival.get(route);
                     if (last == null || at - last > DEDUPE_MS) {
                         recordArrival(route, at);
+                        Long hl = hwLast.get(route);
+                        if (hl != null && at - hl >= HW_MIN_MS && at - hl <= HW_MAX_MS) {
+                            recordHeadway(route, at, (int) ((at - hl) / 1000L));
+                        }
+                        hwLast.put(route, at);
                         lastArrival.put(route, at);
                         changed = true;
                     }
@@ -142,6 +152,27 @@ public final class ArrivalTracker {
             }
         } catch (Exception ignored) {
             // 記錄失敗不影響查詢與通知
+        }
+    }
+
+    /** 記錄同一路線前後兩班車的間隔（秒）。 */
+    private void recordHeadway(String route, long at, int sec) {
+        try {
+            JSONObject hw = data.getJSONObject("hw");
+            String day = serviceDay(at);
+            JSONObject d = hw.optJSONObject(day);
+            if (d == null) {
+                d = new JSONObject();
+                hw.put(day, d);
+            }
+            JSONArray arr = d.optJSONArray(route);
+            if (arr == null) {
+                arr = new JSONArray();
+                d.put(route, arr);
+            }
+            arr.put(sec);
+        } catch (Exception ignored) {
+            // 略過
         }
     }
 
@@ -211,6 +242,8 @@ public final class ArrivalTracker {
         public int dailyN;
         public int sessSum;
         public int sessN;
+        public long hwSumSec;
+        public int hwN;
 
         Stat(String route) {
             this.route = route;
@@ -222,6 +255,11 @@ public final class ArrivalTracker {
 
         public Integer sessAvg() {
             return sessN == 0 ? null : Math.round((float) sessSum / sessN);
+        }
+
+        /** 平均班距（分鐘），沒有資料時為 null。 */
+        public Integer headwayMin() {
+            return hwN == 0 ? null : Math.round(hwSumSec / 60f / hwN);
         }
     }
 
@@ -245,6 +283,24 @@ public final class ArrivalTracker {
                     if (st == null) map.put(route, st = new Stat(route));
                     st.dailySum += r.getInt("t");
                     st.dailyN++;
+                }
+            }
+            JSONObject hw = data.getJSONObject("hw");
+            Iterator<String> hit = hw.keys();
+            while (hit.hasNext()) {
+                String day = hit.next();
+                if (day.compareTo(cutoff) < 0) continue;
+                JSONObject d = hw.getJSONObject(day);
+                Iterator<String> rit = d.keys();
+                while (rit.hasNext()) {
+                    String route = rit.next();
+                    JSONArray arr = d.getJSONArray(route);
+                    Stat st = map.get(route);
+                    if (st == null) map.put(route, st = new Stat(route));
+                    for (int i = 0; i < arr.length(); i++) {
+                        st.hwSumSec += arr.getInt(i);
+                        st.hwN++;
+                    }
                 }
             }
             JSONArray sessions = data.getJSONArray("sessions");
@@ -296,6 +352,7 @@ public final class ArrivalTracker {
             if (data == null) data = new JSONObject();
             if (data.optJSONObject("daily") == null) data.put("daily", new JSONObject());
             if (data.optJSONArray("sessions") == null) data.put("sessions", new JSONArray());
+            if (data.optJSONObject("hw") == null) data.put("hw", new JSONObject());
         } catch (Exception ignored) {
             // 不會發生
         }
@@ -328,6 +385,14 @@ public final class ArrivalTracker {
             if (k.compareTo(cutoff) < 0) old.add(k);
         }
         for (String k : old) daily.remove(k);
+        JSONObject hw = data.getJSONObject("hw");
+        List<String> oldHw = new ArrayList<>();
+        Iterator<String> hit = hw.keys();
+        while (hit.hasNext()) {
+            String k = hit.next();
+            if (k.compareTo(cutoff) < 0) oldHw.add(k);
+        }
+        for (String k : oldHw) hw.remove(k);
         JSONArray sessions = data.getJSONArray("sessions");
         JSONArray keep = new JSONArray();
         for (int i = 0; i < sessions.length(); i++) {
