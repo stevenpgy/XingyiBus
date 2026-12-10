@@ -37,7 +37,7 @@ public class MonitorService extends Service {
     public static final String ACTION_STOP = "tw.xingyi.busmonitor.STOP";
     public static final String ACTION_BOARDED = "tw.xingyi.busmonitor.BOARDED";
 
-    static final String CH_STATUS = "status";
+    static final String CH_STATUS = "status2";
     private static final String CH_ALERT = "alert2";
     private static final int ID_STATUS = 1;
     private static final int ID_ALERT = 2;
@@ -355,8 +355,13 @@ public class MonitorService extends Service {
 
     static void createChannels(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        NotificationChannel status = new NotificationChannel(CH_STATUS, "監控狀態（靜音常駐）",
-                NotificationManager.IMPORTANCE_LOW);
+        // 一般重要性但不出聲、不震動：通知不會被收進「靜音」區而只剩一行
+        nm.deleteNotificationChannel("status");
+        NotificationChannel status = new NotificationChannel(CH_STATUS, "公車即時狀態（不出聲）",
+                NotificationManager.IMPORTANCE_DEFAULT);
+        status.setSound(null, null);
+        status.enableVibration(false);
+        status.setShowBadge(false);
         status.setDescription("顯示上山、下山最新到站時間，每分鐘更新");
         NotificationChannel alert = new NotificationChannel(CH_ALERT, "響鈴提醒",
                 NotificationManager.IMPORTANCE_HIGH);
@@ -398,7 +403,7 @@ public class MonitorService extends Service {
         return nb
                 .setSmallIcon(R.drawable.ic_bus)
                 .setContentTitle(title)
-                .setContentText(firstLine(body))
+                .setContentText(collapsed(body))
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setContentIntent(openAppIntent())
                 .addAction(stopAction())
@@ -412,13 +417,18 @@ public class MonitorService extends Service {
         Notification.Builder b = new Notification.Builder(this, CH_ALERT)
                 .setSmallIcon(R.drawable.ic_bus)
                 .setContentTitle(title)
-                .setContentText(firstLine(body))
+                .setContentText(collapsed(body))
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setContentIntent(openAppIntent())
                 .setAutoCancel(true)
                 .setShowWhen(true);
         if (withStop) b.addAction(stopAction());
         return b.build();
+    }
+
+    /** 收合時只有一行可顯示，把所有行接成一行，確保「該出發了!!」後面的班次也看得到。 */
+    private static String collapsed(String s) {
+        return s.replace("\n", "；").replace("!!；", "!! ");
     }
 
     private static String firstLine(String s) {
