@@ -64,6 +64,11 @@ public class MainActivity extends Activity {
     private int scheduleMod;
     private Button btnToggle;
     private CheckBox cbDecrement;
+    private Button btnBoarded;
+    private Button btnDownTime;
+    private CheckBox cbDense;
+    private EditText etBuffer;
+    private EditText etDenseSec;
     private EditText etDays;
     private TextView tvStatsTop;
     private TableLayout statsTable;
@@ -101,6 +106,12 @@ public class MainActivity extends Activity {
         return e;
     }
 
+    private View section(LinearLayout root, String title) {
+        TextView t = label(title, 16, true);
+        root.addView(t);
+        return t;
+    }
+
     private View buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -110,16 +121,27 @@ public class MainActivity extends Activity {
         tvStatus = label("讀取中…", 13, false);
         root.addView(tvStatus);
 
-        tvLeave = new TextView(this);
-        tvLeave.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        tvLeave.setTypeface(Typeface.DEFAULT_BOLD);
-        tvLeave.setPadding(dp(10), dp(8), dp(10), dp(8));
-        tvLeave.setVisibility(View.GONE);
-        root.addView(tvLeave);
+        // ===== 最上方：需要操作的按鈕 =====
+        LinearLayout.LayoutParams full = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        btnToggle = new Button(this);
+        btnToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        btnToggle.setOnClickListener(v -> toggleMonitor());
+        root.addView(btnToggle, full);
 
-        table = new TableLayout(this);
-        table.setStretchAllColumns(true);
-        root.addView(table);
+        btnBoarded = new Button(this);
+        btnBoarded.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        btnBoarded.setText("🚍 上車了（結束密集通知）");
+        btnBoarded.setOnClickListener(v -> {
+            if (MonitorService.running) {
+                Prefs.putBool(this, Prefs.K_BOARDED, true);
+                Toast.makeText(this, "已回到原本的顯示模式", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "通知尚未開始", Toast.LENGTH_SHORT).show();
+            }
+            handler.postDelayed(this::updateToggle, 300);
+        });
+        root.addView(btnBoarded, full);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -129,30 +151,16 @@ public class MainActivity extends Activity {
         Button btnUp = new Button(this);
         btnUp.setText("5284 上山");
         btnUp.setOnClickListener(v -> openWeb(false));
-        Button btnDown = new Button(this);
-        btnDown.setText("5284 下山");
-        btnDown.setOnClickListener(v -> openWeb(true));
+        Button btnDownWeb = new Button(this);
+        btnDownWeb.setText("5284 下山");
+        btnDownWeb.setOnClickListener(v -> openWeb(true));
         row.addView(btnRefresh);
         row.addView(btnUp);
-        row.addView(btnDown);
+        row.addView(btnDownWeb);
         root.addView(row);
 
-        root.addView(label("最晚班次統計（下山）", 16, true));
-        tvStatsTop = label("", 14, true);
-        root.addView(tvStatsTop);
-        statsTable = new TableLayout(this);
-        statsTable.setStretchAllColumns(true);
-        root.addView(statsTable);
-        root.addView(label("統計天數（預設 7 天）", 13, false));
-        etDays = input("7", true);
-        etDays.setText(String.valueOf(Prefs.statDays(this)));
-        root.addView(etDays);
-        TextView statsNote = label("「每日最晚」只採計當天有看到「末班車已過」的日子；「開啟期間最晚」是每次通知"
-                + "從開始到停止之間，各路線最後一次到站的時間。只有 App 運作時看到的車才會記錄。", 12, false);
-        statsNote.setTextColor(0xFF666666);
-        root.addView(statsNote);
-
-        root.addView(label("預約開始時間", 16, true));
+        // ===== 時間 =====
+        section(root, "時間設定");
         cbSchedule = new CheckBox(this);
         cbSchedule.setText("按下按鈕後先不通知，等到預約時間才開始");
         cbSchedule.setChecked(Prefs.useSchedule(this));
@@ -169,47 +177,63 @@ public class MainActivity extends Activity {
             scheduleMod = pc.get(java.util.Calendar.HOUR_OF_DAY) * 60 + pc.get(java.util.Calendar.MINUTE);
         }
         btnTime = new Button(this);
-        btnTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        btnTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         btnTime.setOnClickListener(v -> pickTime());
-        root.addView(btnTime);
+        root.addView(btnTime, full);
 
-        root.addView(label("提醒設定", 16, true));
-        root.addView(label("優先路線（站牌上所有路線都會顯示，這些排在最前面，「該出發了」也只看這些）", 13, false));
-        etRoutes = input(Prefs.DEFAULT_ROUTES, false);
-        etRoutes.setText(Prefs.routes(this));
-        root.addView(etRoutes);
+        // 每次打開 App（通知未執行時）預計下山時間都回到 22:30
+        if (!MonitorService.running) Prefs.putInt(this, Prefs.K_DOWN_MOD, Prefs.DEFAULT_DOWN_MOD);
+        btnDownTime = new Button(this);
+        btnDownTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        btnDownTime.setOnClickListener(v -> pickDownTime());
+        root.addView(btnDownTime, full);
 
-        root.addView(label("出門走到站牌需要幾分鐘（下山預估在這之內就提醒出發）", 13, false));
+        // ===== 密集通知 =====
+        section(root, "密集通知（該出發了!!）");
+        cbDense = new CheckBox(this);
+        cbDense.setText("預計下山時間前後有車到站時，每隔幾秒更新一次「該出發了!!」（不響鈴）");
+        cbDense.setChecked(Prefs.dense(this));
+        root.addView(cbDense);
+        root.addView(label("走到站牌需要幾分鐘", 13, false));
         etLead = input("20", true);
         etLead.setText(String.valueOf(Prefs.leadMin(this)));
         root.addView(etLead);
+        root.addView(label("緩衝時間（分鐘）", 13, false));
+        etBuffer = input("10", true);
+        etBuffer.setText(String.valueOf(Prefs.bufferMin(this)));
+        root.addView(etBuffer);
+        root.addView(label("即時通知間隔（秒，最少 10 秒）", 13, false));
+        etDenseSec = input("30", true);
+        etDenseSec.setText(String.valueOf(Prefs.denseSec(this)));
+        root.addView(etDenseSec);
 
+        // ===== 響鈴 =====
+        section(root, "響鈴");
         root.addView(label("每隔幾分鐘響鈴一次", 13, false));
         etRing = input("3", true);
         etRing.setText(String.valueOf(Prefs.ringEveryMin(this)));
         root.addView(etRing);
-
         cbDecrement = new CheckBox(this);
         cbDecrement.setText("開始通知後，每半小時響鈴間隔減 1 分鐘（最低 1 分鐘）");
         cbDecrement.setChecked(Prefs.ringDecrement(this));
         root.addView(cbDecrement);
-
         cbOnlyLeave = new CheckBox(this);
         cbOnlyLeave.setText("只在「該出發了」的時候才響鈴");
         cbOnlyLeave.setChecked(Prefs.onlyWhenLeave(this));
         root.addView(cbOnlyLeave);
 
-        root.addView(label("通知內容模式", 13, false));
+        // ===== 顯示 =====
+        section(root, "通知內容");
         rgMode = new RadioGroup(this);
         rbFull = new RadioButton(this);
         rbFull.setId(View.generateViewId());
-        rbFull.setText("一般：每條路線一行，含「該出發了」");
+        rbFull.setText("一般：每條路線一行");
         rbCompact = new RadioButton(this);
         rbCompact.setId(View.generateViewId());
         rbCompact.setText("精簡：508區(4:9); 536(12:16)，括號內為上山:下山");
         rbUltra = new RadioButton(this);
         rbUltra.setId(View.generateViewId());
-        rbUltra.setText("超簡：508區(9); 536(16)，只顯示下山，不顯示「該出發了」");
+        rbUltra.setText("超簡：508區(9); 536(16)，只顯示下山");
         rgMode.addView(rbFull);
         rgMode.addView(rbCompact);
         rgMode.addView(rbUltra);
@@ -217,28 +241,53 @@ public class MainActivity extends Activity {
         rgMode.check(mode == Prefs.MODE_FULL ? rbFull.getId()
                 : mode == Prefs.MODE_COMPACT ? rbCompact.getId() : rbUltra.getId());
         root.addView(rgMode);
+        root.addView(label("優先路線（所有路線都會顯示，這些排在最前面）", 13, false));
+        etRoutes = input(Prefs.DEFAULT_ROUTES, false);
+        etRoutes.setText(Prefs.routes(this));
+        root.addView(etRoutes);
 
+        // ===== 停止 =====
+        section(root, "自動停止");
         cbStopNoBus = new CheckBox(this);
         cbStopNoBus.setText("站牌所有路線都沒有後續下山班次（全部 X）時自動停止");
         cbStopNoBus.setChecked(Prefs.stopWhenNoBus(this));
         root.addView(cbStopNoBus);
-
         root.addView(label("啟動後幾分鐘自動停止（0 代表不自動停止）", 13, false));
         etMax = input("0", true);
         etMax.setText(String.valueOf(Prefs.maxRunMin(this)));
         root.addView(etMax);
 
-        btnToggle = new Button(this);
-        btnToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        btnToggle.setOnClickListener(v -> toggleMonitor());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(16);
-        root.addView(btnToggle, lp);
+        // ===== 即時到站 =====
+        section(root, "即時到站");
+        tvLeave = new TextView(this);
+        tvLeave.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        tvLeave.setTypeface(Typeface.DEFAULT_BOLD);
+        tvLeave.setPadding(dp(10), dp(8), dp(10), dp(8));
+        tvLeave.setVisibility(View.GONE);
+        root.addView(tvLeave);
+        table = new TableLayout(this);
+        table.setStretchAllColumns(true);
+        root.addView(table);
 
-        TextView note = label("說明：「下山」時間直接採用系統顯示的預估值。啟動後就算關掉 App，"
-                + "通知列也會每分鐘更新。若通知延遲，請到「設定 > 應用程式 > 行義路公車 > 電池」"
-                + "改為「不受限制」。資料來源：臺北市公車動態資訊系統（pda5284.gov.taipei）。", 12, false);
+        // ===== 最下方：班次統計 =====
+        section(root, "最晚班次統計（下山）");
+        tvStatsTop = label("", 14, true);
+        root.addView(tvStatsTop);
+        statsTable = new TableLayout(this);
+        statsTable.setStretchAllColumns(true);
+        root.addView(statsTable);
+        root.addView(label("統計天數（預設 7 天）", 13, false));
+        etDays = input("7", true);
+        etDays.setText(String.valueOf(Prefs.statDays(this)));
+        root.addView(etDays);
+        TextView statsNote = label("「每日最晚」只採計當天有看到「末班車已過」的日子；「開啟期間最晚」是每次通知"
+                + "從開始到停止之間，各路線最後一次到站的時間。只有 App 運作時看到的車才會記錄。", 12, false);
+        statsNote.setTextColor(0xFF666666);
+        root.addView(statsNote);
+
+        TextView note = label("說明：「下山」時間採用系統顯示的預估值。所有設定修改後會立即套用到通知。"
+                + "若通知延遲，請到「設定 > 應用程式 > 行義路公車 > 電池」改為「不受限制」。"
+                + "資料來源：臺北市公車動態資訊系統（pda5284.gov.taipei）。", 12, false);
         note.setTextColor(0xFF666666);
         root.addView(note);
 
@@ -275,7 +324,9 @@ public class MainActivity extends Activity {
         tracker.observe(b, System.currentTimeMillis());
         renderStats();
         String ring = MonitorService.running && MonitorService.currentRingMin > 0
-                ? "｜通知中，目前每 " + MonitorService.currentRingMin + " 分鐘響一次" : "";
+                ? "｜通知中，目前每 " + MonitorService.currentRingMin + " 分鐘響一次"
+                + (MonitorService.denseActive ? "｜密集通知中" : "") : "";
+        updateToggle();
         tvStatus.setText("更新時間 " + b.updateTime + "（每 30 秒自動更新）" + ring);
 
         String routes = etRoutes.getText().toString();
@@ -381,6 +432,15 @@ public class MainActivity extends Activity {
             if (n != null && n >= 0) Prefs.putInt(this, Prefs.K_MAX, n);
         });
         watch(etRoutes, v -> Prefs.putString(this, Prefs.K_ROUTES, v));
+        watch(etBuffer, v -> {
+            Integer n = toInt(v);
+            if (n != null && n >= 0) Prefs.putInt(this, Prefs.K_BUFFER, n);
+        });
+        watch(etDenseSec, v -> {
+            Integer n = toInt(v);
+            if (n != null && n >= 10) Prefs.putInt(this, Prefs.K_DENSE_SEC, n);
+        });
+        cbDense.setOnCheckedChangeListener((b, c) -> Prefs.putBool(this, Prefs.K_DENSE, c));
         watch(etDays, v -> {
             Integer n = toInt(v);
             if (n != null && n >= 1) {
@@ -417,6 +477,15 @@ public class MainActivity extends Activity {
             scheduleMod = h * 60 + m;
             updateToggle();
         }, scheduleMod / 60, scheduleMod % 60, true).show();
+    }
+
+    private void pickDownTime() {
+        int mod = Prefs.downMod(this);
+        new TimePickerDialog(this, (view, h, m) -> {
+            Prefs.putInt(this, Prefs.K_DOWN_MOD, h * 60 + m);
+            Prefs.putBool(this, Prefs.K_BOARDED, false);
+            updateToggle();
+        }, mod / 60, mod % 60, true).show();
     }
 
     private void toggleMonitor() {
@@ -461,7 +530,9 @@ public class MainActivity extends Activity {
     }
 
     private void updateToggle() {
-        btnTime.setText("⏰ 預約時間 " + hhmm(scheduleMod) + "（點一下修改）");
+        btnTime.setText("⏰ 預約開始 " + hhmm(scheduleMod) + "（點一下修改）");
+        btnDownTime.setText("🚌 預計下山 " + hhmm(Prefs.downMod(this)) + "（點一下修改）");
+        btnBoarded.setEnabled(MonitorService.running && !Prefs.boarded(this));
         btnTime.setEnabled(cbSchedule.isChecked());
         if (MonitorService.running) {
             btnToggle.setText("■ 停止通知");

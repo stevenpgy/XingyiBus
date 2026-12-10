@@ -67,6 +67,7 @@ public final class BusApi {
             }
             JSONObject up = new JSONObject(get(dynaUrl(UP_SLID)));
             JSONObject down = new JSONObject(get(dynaUrl(DOWN_SLID)));
+            b.fetchedAt = System.currentTimeMillis();
             b.updateTime = timePart(decodeEntities(down.optString("UpdateTime", "")));
             add(b, up, Board.UP);
             add(b, down, Board.DOWN);

@@ -109,6 +109,38 @@ public final class Prefs {
     public static final String K_STOP_NO_BUS = "stopNoBus";
     public static final String K_DECREMENT = "ringDecrement";
     public static final String K_STAT_DAYS = "statDays";
+    public static final String K_DOWN_MOD = "downMod";
+    public static final String K_BUFFER = "bufferMin";
+    public static final String K_DENSE = "dense";
+    public static final String K_DENSE_SEC = "denseSec";
+    public static final String K_BOARDED = "boarded";
+
+    /** 預計下山時間的預設值 22:30；每次打開 App（通知未執行時）都回到這個時間。 */
+    public static final int DEFAULT_DOWN_MOD = 22 * 60 + 30;
+
+    public static int downMod(Context c) {
+        return sp(c).getInt(K_DOWN_MOD, DEFAULT_DOWN_MOD);
+    }
+
+    /** 密集通知的緩衝時間（分鐘），預設 10。 */
+    public static int bufferMin(Context c) {
+        return Math.max(0, sp(c).getInt(K_BUFFER, 10));
+    }
+
+    /** 是否啟用密集通知，預設開啟。 */
+    public static boolean dense(Context c) {
+        return sp(c).getBoolean(K_DENSE, true);
+    }
+
+    /** 密集通知的即時通知間隔（秒），預設 30，最少 10 秒。 */
+    public static int denseSec(Context c) {
+        return Math.max(10, sp(c).getInt(K_DENSE_SEC, 30));
+    }
+
+    /** 是否已按下「上車了」；開始通知或修改預計下山時間時重設。 */
+    public static boolean boarded(Context c) {
+        return sp(c).getBoolean(K_BOARDED, false);
+    }
 
     public static void save(Context c, String routes, int leadMin, int ringEvery,
                             boolean onlyLeave, int maxMin, int notifyMode, boolean stopNoBus) {

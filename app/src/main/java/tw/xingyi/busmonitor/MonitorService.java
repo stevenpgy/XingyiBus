@@ -17,6 +17,10 @@ import android.os.Looper;
 import android.os.PowerManager;
 
 import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
 import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
@@ -31,6 +35,7 @@ public class MonitorService extends Service {
 
     public static final String ACTION_START = "tw.xingyi.busmonitor.START";
     public static final String ACTION_STOP = "tw.xingyi.busmonitor.STOP";
+    public static final String ACTION_BOARDED = "tw.xingyi.busmonitor.BOARDED";
 
     static final String CH_STATUS = "status";
     private static final String CH_ALERT = "alert2";
@@ -42,6 +47,8 @@ public class MonitorService extends Service {
     public static volatile boolean running = false;
     /** 目前實際的響鈴間隔（分鐘），給主畫面顯示用。 */
     public static volatile int currentRingMin = 0;
+    /** 目前是否處於密集通知（該出發了）狀態，給主畫面顯示用。 */
+    public static volatile boolean denseActive = false;
     private static final long DECREMENT_STEP_MS = 30 * 60_000L;
 
     private Handler handler;
@@ -61,6 +68,13 @@ public class MonitorService extends Service {
     /** 遞減的起算時間：開始通知時，或使用者修改間隔時重新起算。 */
     private long ringBaseMs;
     private ArrivalTracker tracker;
+    private int downMod;
+    private int bufferMin;
+    private boolean dense;
+    private int denseSec;
+    private boolean boarded;
+    private Board lastBoard;
+    private long pollMs = POLL_MS;
 
     /** 畫面上修改設定時立即套用，不必重新開始通知。 */
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener = (sp, key) -> {
@@ -91,9 +105,26 @@ public class MonitorService extends Service {
             case Prefs.K_STOP_NO_BUS:
                 stopNoBus = Prefs.stopWhenNoBus(this);
                 break;
-            default:
+            case Prefs.K_DOWN_MOD:
+                downMod = Prefs.downMod(this);
                 break;
+            case Prefs.K_BUFFER:
+                bufferMin = Prefs.bufferMin(this);
+                break;
+            case Prefs.K_DENSE:
+                dense = Prefs.dense(this);
+                break;
+            case Prefs.K_DENSE_SEC:
+                denseSec = Prefs.denseSec(this);
+                break;
+            case Prefs.K_BOARDED:
+                boarded = Prefs.boarded(this);
+                break;
+            default:
+                return;
         }
+        // 任何設定變動都立即用最新一筆資料重繪通知，不必等下一次查詢
+        if (lastBoard != null) render(lastBoard, false);
     };
 
     @Override
@@ -117,6 +148,14 @@ public class MonitorService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : null;
+        if (ACTION_BOARDED.equals(action)) {
+            if (running) {
+                Prefs.putBool(this, Prefs.K_BOARDED, true);
+            } else {
+                stopSelf();
+            }
+            return START_NOT_STICKY;
+        }
         if (ACTION_STOP.equals(action)) {
             if (!running) goForeground(statusNotification("公車監控", "正在停止…"));
             stopMonitor("公車監控已停止", "行義路溫泉區的公車通知已關閉。");
@@ -134,6 +173,14 @@ public class MonitorService extends Service {
         stopNoBus = Prefs.stopWhenNoBus(this);
         noBusCount = 0;
         decrement = Prefs.ringDecrement(this);
+        downMod = Prefs.downMod(this);
+        bufferMin = Prefs.bufferMin(this);
+        dense = Prefs.dense(this);
+        denseSec = Prefs.denseSec(this);
+        boarded = false;
+        Prefs.putBool(this, Prefs.K_BOARDED, false);
+        lastBoard = null;
+        pollMs = POLL_MS;
         startMs = System.currentTimeMillis();
         ringBaseMs = startMs;
         currentRingMin = currentInterval(startMs);
@@ -141,7 +188,7 @@ public class MonitorService extends Service {
         if (running) tracker.endSession();
         tracker.startSession(startMs);
 
-        goForeground(statusNotification("🚌 行義路溫泉區", "正在讀取即時動態…"));
+        goForeground(statusNotification(nowHms(), "正在讀取即時動態…"));
         running = true;
 
         if (wakeLock == null) {
@@ -178,46 +225,96 @@ public class MonitorService extends Service {
                 Board b = BusApi.load();
                 handler.post(() -> onBoard(b));
             });
-            handler.postDelayed(this, POLL_MS);
+            handler.postDelayed(this, pollMs);
         }
     };
 
     private void onBoard(Board b) {
+        render(b, true);
+    }
+
+    /** 今天的預計下山時刻；若已過 12 小時以上（例如設 00:30），視為明天。 */
+    private long downTarget(long now) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(now);
+        c.set(Calendar.HOUR_OF_DAY, downMod / 60);
+        c.set(Calendar.MINUTE, downMod % 60);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        long t = c.getTimeInMillis();
+        if (now - t > 12 * 3_600_000L) t += 86_400_000L;
+        return t;
+    }
+
+    private String modeText(Board b, Set<String> skip) {
+        if (mode == Prefs.MODE_ULTRA) return b.ultra(routes, skip);
+        if (mode == Prefs.MODE_COMPACT) return b.compact(routes, skip);
+        return b.summary(routes, skip);
+    }
+
+    /**
+     * 產生通知。fromPoll 為 true 代表剛查詢到的新資料：會記錄到站、判斷自動停止並依間隔響鈴；
+     * 為 false 代表設定變動，只用最新一筆資料重繪內容，不響鈴。
+     */
+    private void render(Board b, boolean fromPoll) {
         if (!running) return;
-        // 先記錄到站，再判斷是否自動停止，確保最後一班與「末班車已過」都有記到
-        tracker.observe(b, System.currentTimeMillis());
-        String time = b.updateTime.isEmpty() ? nowHms() : b.updateTime;
-        String title;
+        long now = System.currentTimeMillis();
+        if (fromPoll) {
+            // 先記錄到站，再判斷是否自動停止，確保最後一班與「末班車已過」都有記到
+            tracker.observe(b, now);
+            lastBoard = b;
+        }
+        // 通知開頭只顯示這則通知的傳送時間
+        String title = nowHms();
         String body;
         boolean leave = false;
+        boolean denseNow = false;
         if (b.error != null) {
-            title = "🚌 行義路溫泉區（" + time + "）";
             body = "讀取失敗：" + b.error;
         } else {
-            // 連續兩次查詢都確認監控路線全部沒有後續下山班次，才自動停止，避免資料偶發錯誤造成誤停
-            noBusCount = b.allNoMoreBus(routes) ? noBusCount + 1 : 0;
-            if (stopNoBus && noBusCount >= 2) {
-                stopMonitor("公車監控自動結束", "站牌所有路線今天都已沒有下山班次，已自動停止。\n" + b.ultra(routes));
-                return;
+            if (fromPoll) {
+                // 連續兩次查詢都確認全部路線沒有後續下山班次，才自動停止，避免資料偶發錯誤造成誤停
+                noBusCount = b.allNoMoreBus(routes) ? noBusCount + 1 : 0;
+                if (stopNoBus && noBusCount >= 2) {
+                    stopMonitor("公車監控自動結束", "站牌所有路線今天都已沒有下山班次，已自動停止。\n" + b.ultra(routes));
+                    return;
+                }
             }
-            Board.Row go = b.leaveNow(routes, leadMin);
-            leave = go != null;
-            // 超簡模式不顯示「該出發了」的訊息（響鈴規則不變）
-            title = leave && mode != Prefs.MODE_ULTRA
-                    ? "🏃 該出發了！" + go.route + " 下山約 " + go.down.text + "（" + time + "）"
-                    : "🚌 行義路溫泉區（" + time + "）";
-            if (mode == Prefs.MODE_ULTRA) body = b.ultra(routes);
-            else if (mode == Prefs.MODE_COMPACT) body = b.compact(routes);
-            else body = b.summary(routes);
+            // 密集通知：預計下山時間前後的範圍（下山時間 − 走路 − 緩衝 ～ 下山時間 + 緩衝）
+            long target = downTarget(now);
+            long wStart = target - (leadMin + bufferMin) * 60_000L;
+            long wEnd = target + bufferMin * 60_000L;
+            boolean near = dense && !boarded && now >= wStart - leadMin * 60_000L && now <= wEnd;
+            pollMs = near ? denseSec * 1000L : POLL_MS;
+            List<Board.Soon> soon = near ? b.arrivalsBetween(wStart, wEnd) : Collections.emptyList();
+            // 從「範圍內最早一班到站時刻 − 走路時間」開始顯示「該出發了!!」
+            denseNow = near && !soon.isEmpty() && now >= soon.get(0).at - leadMin * 60_000L;
+            String rest = modeText(b, denseNow ? Board.routesOf(soon) : null);
+            if (denseNow) {
+                StringBuilder sb = new StringBuilder("該出發了!!");
+                for (Board.Soon x : soon) sb.append('\n').append(x.line(now));
+                if (!rest.isEmpty()) sb.append('\n').append(rest);
+                body = sb.toString();
+            } else {
+                Board.Row go = b.leaveNow(routes, leadMin);
+                leave = go != null;
+                body = rest;
+                // 一般與精簡模式保留原本的出發提示；超簡模式不顯示
+                if (leave && mode != Prefs.MODE_ULTRA) {
+                    body = "🏃 該出發了！" + go.route + " 下山約 " + go.down.text + "\n" + body;
+                }
+            }
         }
+        denseActive = denseNow;
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.notify(ID_STATUS, statusNotification(title, body));
+        nm.notify(ID_STATUS, statusNotification(title, body, denseNow));
 
-        long now = System.currentTimeMillis();
+        if (!fromPoll) return;
+        // 密集通知只靜音更新內容；響鈴仍依原本的響鈴間隔
         int interval = currentInterval(now);
         currentRingMin = interval;
         boolean due = now - lastRingMs >= interval * 60_000L - 5_000L;
-        boolean allowed = b.error == null && (!onlyLeave || leave);
+        boolean allowed = b.error == null && (!onlyLeave || leave || denseNow);
         if (due && allowed) {
             lastRingMs = now;
             nm.notify(ID_ALERT, alertNotification(title, body, true));
@@ -227,6 +324,7 @@ public class MonitorService extends Service {
     private void stopMonitor(String title, String message) {
         if (running) tracker.endSession();
         running = false;
+        denseActive = false;
         handler.removeCallbacks(tick);
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         stopForeground(STOP_FOREGROUND_REMOVE);
@@ -240,6 +338,7 @@ public class MonitorService extends Service {
         if (running) tracker.endSession();
         running = false;
         currentRingMin = 0;
+        denseActive = false;
         Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(prefListener);
         handler.removeCallbacksAndMessages(null);
         executor.shutdownNow();
@@ -281,8 +380,22 @@ public class MonitorService extends Service {
                 Icon.createWithResource(this, R.drawable.ic_bus), "停止通知", pi).build();
     }
 
+    private Notification.Action boardedAction() {
+        Intent i = new Intent(this, MonitorService.class).setAction(ACTION_BOARDED);
+        PendingIntent pi = PendingIntent.getService(this, 2, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Action.Builder(
+                Icon.createWithResource(this, R.drawable.ic_bus), "上車了", pi).build();
+    }
+
     private Notification statusNotification(String title, String body) {
-        return new Notification.Builder(this, CH_STATUS)
+        return statusNotification(title, body, false);
+    }
+
+    private Notification statusNotification(String title, String body, boolean showBoarded) {
+        Notification.Builder nb = new Notification.Builder(this, CH_STATUS);
+        if (showBoarded) nb.addAction(boardedAction());
+        return nb
                 .setSmallIcon(R.drawable.ic_bus)
                 .setContentTitle(title)
                 .setContentText(firstLine(body))

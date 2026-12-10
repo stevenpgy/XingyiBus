@@ -2,6 +2,10 @@ package tw.xingyi.busmonitor;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.Calendar;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +16,8 @@ public class Board {
     public static final int DOWN = 1;
 
     public String updateTime = "";
+    /** 這筆資料取得的時間（毫秒），用來把剩餘秒數換算成到站時刻。 */
+    public long fetchedAt = System.currentTimeMillis();
     public String error;
     /** 路線名稱 → [上山, 下山]。 */
     public final LinkedHashMap<String, Eta[]> rows = new LinkedHashMap<>();
@@ -118,9 +124,14 @@ public class Board {
 
     /** 簡約內容，例如：508區(4:9); 536(12:16)，括號內是上山:下山的剩餘分鐘。 */
     public String compact(String routesCsv) {
+        return compact(routesCsv, null);
+    }
+
+    public String compact(String routesCsv, Set<String> skip) {
         StringBuilder sb = new StringBuilder();
         Row prev = null;
         for (Row r : orderedRows(routesCsv)) {
+            if (skip != null && skip.contains(r.route)) continue;
             sb.append(sep(prev, r));
             prev = r;
             if (r.noMoreBus()) {
@@ -130,26 +141,36 @@ public class Board {
                         .append(Eta.compact(r.down)).append(')');
             }
         }
-        return sb.length() == 0 ? "目前查不到站牌資料。" : sb.toString();
+        return sb.length() == 0 ? (skip == null ? "目前查不到站牌資料。" : "") : sb.toString();
     }
 
     /** 超簡內容，只顯示下山剩餘分鐘，例如：508(9); 小36(16); 508區(X)。 */
     public String ultra(String routesCsv) {
+        return ultra(routesCsv, null);
+    }
+
+    public String ultra(String routesCsv, Set<String> skip) {
         StringBuilder sb = new StringBuilder();
         Row prev = null;
         for (Row r : orderedRows(routesCsv)) {
+            if (skip != null && skip.contains(r.route)) continue;
             sb.append(sep(prev, r));
             prev = r;
             sb.append(r.route).append('(')
                     .append(r.noMoreBus() ? "X" : Eta.compact(r.down)).append(')');
         }
-        return sb.length() == 0 ? "目前查不到站牌資料。" : sb.toString();
+        return sb.length() == 0 ? (skip == null ? "目前查不到站牌資料。" : "") : sb.toString();
     }
 
     public String summary(String routesCsv) {
+        return summary(routesCsv, null);
+    }
+
+    public String summary(String routesCsv, Set<String> skip) {
         StringBuilder sb = new StringBuilder();
         Row prev = null;
         for (Row r : orderedRows(routesCsv)) {
+            if (skip != null && skip.contains(r.route)) continue;
             if (prev != null) {
                 sb.append('\n');
                 if (prev.target && !r.target && !r.noMoreBus()) sb.append("── 其他路線 ──\n");
@@ -162,6 +183,48 @@ public class Board {
                         .append("｜下山 ").append(Eta.text(r.down));
             }
         }
-        return sb.length() == 0 ? "目前查不到站牌資料。" : sb.toString();
+        return sb.length() == 0 ? (skip == null ? "目前查不到站牌資料。" : "") : sb.toString();
+    }
+
+    /** 密集通知用：預計在 from～to 之間到達下山站牌的班次，依到站時刻排序。 */
+    public static class Soon {
+        public final String route;
+        public final int sec;
+        public final long at;
+
+        Soon(String route, int sec, long at) {
+            this.route = route;
+            this.sec = sec;
+            this.at = at;
+        }
+
+        /** 例如：508區 19分後 (22:19) 到 */
+        public String line(long now) {
+            long left = Math.max(0, at - now);
+            int min = (int) (left / 60_000L);
+            Calendar c = Calendar.getInstance();
+            c.setTimeInMillis(at);
+            String hm = String.format(Locale.TAIWAN, "%02d:%02d",
+                    c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE));
+            return route + " " + (min <= 0 ? "1分內" : min + "分後") + " (" + hm + ") 到";
+        }
+    }
+
+    public List<Soon> arrivalsBetween(long from, long to) {
+        List<Soon> out = new ArrayList<>();
+        for (Map.Entry<String, Eta[]> e : rows.entrySet()) {
+            Eta d = e.getValue()[DOWN];
+            if (d == null || !d.active()) continue;
+            long at = fetchedAt + d.sec * 1000L;
+            if (at >= from && at <= to) out.add(new Soon(e.getKey(), d.sec, at));
+        }
+        Collections.sort(out, (a, b) -> Long.compare(a.at, b.at));
+        return out;
+    }
+
+    public static Set<String> routesOf(List<Soon> list) {
+        Set<String> s = new HashSet<>();
+        for (Soon x : list) s.add(x.route);
+        return s;
     }
 }
