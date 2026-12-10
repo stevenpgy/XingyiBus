@@ -73,12 +73,17 @@ public class MainActivity extends Activity {
     private TextView tvStatsTop;
     private TableLayout statsTable;
     private ArrivalTracker tracker;
+    /** 是否為真正重新打開 App（不是旋轉螢幕造成的畫面重建）。 */
+    private boolean freshOpen;
+    private Bundle saved;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         MonitorService.createChannels(this);
         tracker = ArrivalTracker.get(this);
+        freshOpen = savedInstanceState == null;
+        saved = savedInstanceState;
         setContentView(buildUi());
         installLiveSave();
         askNotificationPermission();
@@ -170,7 +175,8 @@ public class MainActivity extends Activity {
         });
         root.addView(cbSchedule);
         // 每次打開 App 預約時間都回到 21:00；若已有預約，顯示預約中的時間
-        scheduleMod = Prefs.DEFAULT_SCHEDULE_MOD;
+        scheduleMod = !freshOpen && saved != null
+                ? saved.getInt("scheduleMod", Prefs.DEFAULT_SCHEDULE_MOD) : Prefs.DEFAULT_SCHEDULE_MOD;
         if (Scheduler.isPending(this)) {
             java.util.Calendar pc = java.util.Calendar.getInstance();
             pc.setTimeInMillis(Prefs.scheduledAt(this));
@@ -182,7 +188,7 @@ public class MainActivity extends Activity {
         root.addView(btnTime, full);
 
         // 每次打開 App（通知未執行時）預計下山時間都回到 22:30
-        if (!MonitorService.running) Prefs.putInt(this, Prefs.K_DOWN_MOD, Prefs.DEFAULT_DOWN_MOD);
+        if (freshOpen && !MonitorService.running) Prefs.putInt(this, Prefs.K_DOWN_MOD, Prefs.DEFAULT_DOWN_MOD);
         btnDownTime = new Button(this);
         btnDownTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         btnDownTime.setOnClickListener(v -> pickDownTime());
@@ -571,6 +577,12 @@ public class MainActivity extends Activity {
         renderStats();
         handler.removeCallbacks(autoRefresh);
         handler.post(autoRefresh);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("scheduleMod", scheduleMod);
     }
 
     @Override
