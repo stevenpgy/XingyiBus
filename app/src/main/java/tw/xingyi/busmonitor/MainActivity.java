@@ -72,6 +72,10 @@ public class MainActivity extends Activity {
     private EditText etDays;
     private TextView tvStatsTop;
     private TableLayout statsTable;
+    private TextView tvStatsHeadA;
+    private TextView tvStatsTopB;
+    private TextView tvStatsHeadB;
+    private TableLayout statsTableB;
     private ArrivalTracker tracker;
     /** 是否為真正重新打開 App（不是旋轉螢幕造成的畫面重建）。 */
     private boolean freshOpen;
@@ -277,12 +281,22 @@ public class MainActivity extends Activity {
 
         // ===== 最下方：班次統計 =====
         section(root, "最晚班次統計（下山）");
-        tvStatsTop = label("", 14, true);
+        // 兩組統計：今天是哪一類就排在上面
+        tvStatsHeadA = label("", 15, true);
+        root.addView(tvStatsHeadA);
+        tvStatsTop = label("", 14, false);
         root.addView(tvStatsTop);
         statsTable = new TableLayout(this);
         statsTable.setStretchAllColumns(true);
         root.addView(statsTable);
-        root.addView(label("統計天數（預設 7 天）", 13, false));
+        tvStatsHeadB = label("", 15, true);
+        root.addView(tvStatsHeadB);
+        tvStatsTopB = label("", 14, false);
+        root.addView(tvStatsTopB);
+        statsTableB = new TableLayout(this);
+        statsTableB.setStretchAllColumns(true);
+        root.addView(statsTableB);
+        root.addView(label("統計天數（平常日、假日各取最近幾天，預設 7 天）", 13, false));
         etDays = input("7", true);
         etDays.setText(String.valueOf(Prefs.statDays(this)));
         root.addView(etDays);
@@ -376,19 +390,28 @@ public class MainActivity extends Activity {
     }
 
     private void renderStats() {
+        long now = System.currentTimeMillis();
+        boolean weekendToday = ArrivalTracker.todayIsWeekend(now);
+        // 今天的類型排在上面
+        renderStatsGroup(weekendToday, tvStatsHeadA, tvStatsTop, statsTable, now);
+        renderStatsGroup(!weekendToday, tvStatsHeadB, tvStatsTopB, statsTableB, now);
+    }
+
+    private void renderStatsGroup(boolean weekend, TextView head, TextView tvTop, TableLayout tbl, long now) {
         int days = Prefs.statDays(this);
-        List<ArrivalTracker.Stat> list = tracker.stats(days, System.currentTimeMillis());
-        statsTable.removeAllViews();
+        head.setText(weekend ? "▍假日（週六、週日）" : "▍平常日（週一～週五）");
+        List<ArrivalTracker.Stat> list = tracker.stats(days, now, weekend);
+        tbl.removeAllViews();
         if (list.isEmpty()) {
-            tvStatsTop.setText("資料累積中：App 運作期間看到車子到站，就會開始記錄。");
+            tvTop.setText("資料累積中：App 運作期間看到車子到站，就會開始記錄。");
             return;
         }
         ArrivalTracker.Stat top = list.get(0);
         if (top.dailyAvg() != null) {
-            tvStatsTop.setText("過去 " + days + " 天，最晚通過的是 " + top.route + "，平均約 "
+            tvTop.setText("最近 " + days + " 個" + (weekend ? "假日" : "平常日") + "，最晚通過的是 " + top.route + "，平均約 "
                     + ArrivalTracker.fmt(top.dailyAvg()));
         } else {
-            tvStatsTop.setText("「每日最晚」還需要累積資料（要看到末班車已過才算一天）。");
+            tvTop.setText("「每日最晚」還需要累積資料（要看到末班車已過才算一天）。");
         }
         TableRow header = new TableRow(this);
         header.setBackgroundColor(COLOR_HEADER);
@@ -396,7 +419,7 @@ public class MainActivity extends Activity {
         header.addView(scell("每日最晚", true, 0));
         header.addView(scell("開啟期間最晚", true, 0));
         header.addView(scell("平均班距", true, 0));
-        statsTable.addView(header);
+        tbl.addView(header);
         for (ArrivalTracker.Stat st : list) {
             TableRow tr = new TableRow(this);
             tr.addView(scell(st.route, false, 0));
@@ -406,7 +429,7 @@ public class MainActivity extends Activity {
                     : ArrivalTracker.fmt(st.sessAvg()) + "（" + st.sessN + "次）", false, 0));
             tr.addView(scell(st.headwayMin() == null ? "—"
                     : st.headwayMin() + "分（" + st.hwN + "筆）", false, 0));
-            statsTable.addView(tr);
+            tbl.addView(tr);
         }
     }
 

@@ -13,6 +13,8 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -263,16 +265,46 @@ public final class ArrivalTracker {
         }
     }
 
-    /** 過去 days 天（含今天）的統計，依「每日最晚」由晚到早排序。 */
-    public List<Stat> stats(int days, long now) {
-        String cutoff = serviceDay(now - (long) (Math.max(1, days) - 1) * 86_400_000L);
+    /** 營運日是否為假日（週六、週日）。 */
+    static boolean isWeekend(String day) {
+        try {
+            Calendar c = Calendar.getInstance();
+            c.setTime(new SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(day));
+            int w = c.get(Calendar.DAY_OF_WEEK);
+            return w == Calendar.SATURDAY || w == Calendar.SUNDAY;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 今天（營運日）是否為假日。 */
+    public static boolean todayIsWeekend(long now) {
+        return isWeekend(serviceDay(now));
+    }
+
+    /** 從今天往回找，最近 days 個同類型（平常日或假日）的營運日。 */
+    static Set<String> recentDays(int days, long now, boolean weekend) {
+        Set<String> out = new HashSet<>();
+        for (int i = 0; i <= KEEP_DAYS && out.size() < Math.max(1, days); i++) {
+            String d = serviceDay(now - i * 86_400_000L);
+            if (isWeekend(d) == weekend) out.add(d);
+        }
+        return out;
+    }
+
+    /**
+     * 最近 days 個平常日（weekend=false）或假日（weekend=true）的統計，
+     * 依「每日最晚」由晚到早排序。
+     */
+    public List<Stat> stats(int days, long now, boolean weekend) {
+        Set<String> allowed = recentDays(days, now, weekend);
         Map<String, Stat> map = new LinkedHashMap<>();
         try {
             JSONObject daily = data.getJSONObject("daily");
             Iterator<String> it = daily.keys();
             while (it.hasNext()) {
                 String day = it.next();
-                if (day.compareTo(cutoff) < 0) continue;
+                if (!allowed.contains(day)) continue;
                 JSONObject d = daily.getJSONObject(day);
                 Iterator<String> rit = d.keys();
                 while (rit.hasNext()) {
@@ -289,7 +321,7 @@ public final class ArrivalTracker {
             Iterator<String> hit = hw.keys();
             while (hit.hasNext()) {
                 String day = hit.next();
-                if (day.compareTo(cutoff) < 0) continue;
+                if (!allowed.contains(day)) continue;
                 JSONObject d = hw.getJSONObject(day);
                 Iterator<String> rit = d.keys();
                 while (rit.hasNext()) {
@@ -306,7 +338,7 @@ public final class ArrivalTracker {
             JSONArray sessions = data.getJSONArray("sessions");
             for (int i = 0; i < sessions.length(); i++) {
                 JSONObject s = sessions.getJSONObject(i);
-                if (s.optString("d", "").compareTo(cutoff) < 0) continue;
+                if (!allowed.contains(s.optString("d", ""))) continue;
                 JSONObject r = s.getJSONObject("r");
                 Iterator<String> rit = r.keys();
                 while (rit.hasNext()) {
