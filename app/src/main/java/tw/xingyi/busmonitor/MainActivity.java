@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     private Button btnToggle;
     private CheckBox cbDecrement;
     private Button btnBoarded;
+    private Button btnStats;
     private Button btnDownTime;
     private CheckBox cbDense;
     private EditText etBuffer;
@@ -151,6 +152,11 @@ public class MainActivity extends Activity {
             handler.postDelayed(this::updateToggle, 300);
         });
         root.addView(btnBoarded, full);
+
+        btnStats = new Button(this);
+        btnStats.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        btnStats.setOnClickListener(v -> toggleStats());
+        root.addView(btnStats, full);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -355,6 +361,9 @@ public class MainActivity extends Activity {
         String ring = MonitorService.running && MonitorService.currentRingMin > 0
                 ? "｜通知中，目前每 " + MonitorService.currentRingMin + " 分鐘響一次"
                 + (MonitorService.denseActive ? "｜密集通知中" : "") : "";
+        if (MonitorService.running && MonitorService.statsMode) {
+            ring = "｜統計中，已記錄 " + MonitorService.statsCount + " 班";
+        }
         updateToggle();
         tvStatus.setText("更新時間 " + b.updateTime + "（每 30 秒自動更新）" + ring);
 
@@ -520,6 +529,23 @@ public class MainActivity extends Activity {
         }, scheduleMod / 60, scheduleMod % 60, true).show();
     }
 
+    /** 統計模式：只在背景記錄到站時間，不提醒；與一般通知不能同時執行。 */
+    private void toggleStats() {
+        if (MonitorService.running && MonitorService.statsMode) {
+            startService(new Intent(this, MonitorService.class).setAction(MonitorService.ACTION_STOP));
+            Toast.makeText(this, "統計結束，統計表已更新", Toast.LENGTH_SHORT).show();
+        } else if (MonitorService.running) {
+            Toast.makeText(this, "通知執行中，請先停止通知再開始統計", Toast.LENGTH_LONG).show();
+        } else {
+            Prefs.putString(this, Prefs.K_ROUTES, etRoutes.getText().toString());
+            startForegroundService(new Intent(this, MonitorService.class)
+                    .setAction(MonitorService.ACTION_START_STATS));
+            Toast.makeText(this, "開始統計：只記錄到站時間，不會提醒", Toast.LENGTH_LONG).show();
+        }
+        handler.postDelayed(this::updateToggle, 500);
+        handler.postDelayed(this::renderStats, 800);
+    }
+
     private void pickDownTime() {
         int mod = Prefs.downMod(this);
         new TimePickerDialog(this, (view, h, m) -> {
@@ -573,9 +599,15 @@ public class MainActivity extends Activity {
     private void updateToggle() {
         btnTime.setText("⏰ 預約開始 " + hhmm(scheduleMod) + "（點一下修改）");
         btnDownTime.setText("🚌 預計下山 " + hhmm(Prefs.downMod(this)) + "（點一下修改）");
-        btnBoarded.setEnabled(MonitorService.running && !Prefs.boarded(this));
+        boolean stats = MonitorService.running && MonitorService.statsMode;
+        btnBoarded.setEnabled(MonitorService.running && !stats && !Prefs.boarded(this));
+        btnStats.setText(stats ? "■ 結束統計（已記錄 " + MonitorService.statsCount + " 班）"
+                : "📊 開始統計（只記錄到站，不提醒）");
+        btnToggle.setEnabled(!stats);
         btnTime.setEnabled(cbSchedule.isChecked());
-        if (MonitorService.running) {
+        if (stats) {
+            btnToggle.setText("統計中（通知暫停）");
+        } else if (MonitorService.running) {
             btnToggle.setText("■ 停止通知");
         } else if (Scheduler.isPending(this)) {
             btnToggle.setText("■ 取消預約（" + Scheduler.describe(Prefs.scheduledAt(this)) + "）");

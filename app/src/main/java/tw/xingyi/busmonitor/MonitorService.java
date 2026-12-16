@@ -36,6 +36,9 @@ public class MonitorService extends Service {
     public static final String ACTION_START = "tw.xingyi.busmonitor.START";
     public static final String ACTION_STOP = "tw.xingyi.busmonitor.STOP";
     public static final String ACTION_BOARDED = "tw.xingyi.busmonitor.BOARDED";
+    /** 統計模式：只在背景記錄到站時間，不發提醒、不響鈴。 */
+    public static final String ACTION_START_STATS = "tw.xingyi.busmonitor.START_STATS";
+    static final String CH_STATS = "stats";
 
     static final String CH_STATUS = "status2";
     private static final String CH_ALERT = "alert2";
@@ -49,6 +52,10 @@ public class MonitorService extends Service {
     public static volatile int currentRingMin = 0;
     /** 目前是否處於密集通知（該出發了）狀態，給主畫面顯示用。 */
     public static volatile boolean denseActive = false;
+    /** 目前執行的是統計模式（不通知）。 */
+    public static volatile boolean statsMode = false;
+    /** 統計模式本次已記錄的到站班次數。 */
+    public static volatile int statsCount = 0;
     private static final long DECREMENT_STEP_MS = 30 * 60_000L;
 
     private Handler handler;
@@ -158,12 +165,18 @@ public class MonitorService extends Service {
         }
         if (ACTION_STOP.equals(action)) {
             if (!running) goForeground(statusNotification("公車監控", "正在停止…"));
-            stopMonitor("公車監控已停止", "行義路溫泉區的公車通知已關閉。");
+            if (statsMode) {
+                stopMonitor("統計結束", statsSummary("已手動結束統計"));
+            } else {
+                stopMonitor("公車監控已停止", "行義路溫泉區的公車通知已關閉。");
+            }
             return START_NOT_STICKY;
         }
 
-        // 由預約鬧鐘或手動啟動，都清除預約紀錄
-        Scheduler.clearState(this);
+        statsMode = ACTION_START_STATS.equals(action);
+        statsCount = 0;
+        // 一般通知由預約鬧鐘或手動啟動時清除預約紀錄；統計模式不影響預約
+        if (!statsMode) Scheduler.clearState(this);
         routes = Prefs.routes(this);
         leadMin = Prefs.leadMin(this);
         ringEveryMin = Prefs.ringEveryMin(this);
@@ -188,7 +201,9 @@ public class MonitorService extends Service {
         if (running) tracker.endSession();
         tracker.startSession(startMs);
 
-        goForeground(statusNotification(nowHms(), "正在讀取即時動態…"));
+        goForeground(statsMode
+                ? statsNotification(nowHms() + "｜統計中", "正在讀取即時動態…")
+                : statusNotification(nowHms(), "正在讀取即時動態…"));
         running = true;
 
         if (wakeLock == null) {
@@ -216,7 +231,7 @@ public class MonitorService extends Service {
         @Override
         public void run() {
             if (!running) return;
-            if (maxMin > 0 && System.currentTimeMillis() - startMs >= maxMin * 60_000L) {
+            if (!statsMode && maxMin > 0 && System.currentTimeMillis() - startMs >= maxMin * 60_000L) {
                 stopMonitor("公車監控自動結束", "已達設定上限（" + maxMin + " 分鐘），已自動關閉。");
                 return;
             }
@@ -231,6 +246,28 @@ public class MonitorService extends Service {
 
     private void onBoard(Board b) {
         render(b, true);
+    }
+
+    /** 統計模式：只記錄，不提醒。所有路線都沒有後續班次（連續兩次確認）時自動結束。 */
+    private void renderStats(Board b, boolean fromPoll) {
+        statsCount = tracker.sessionCount();
+        pollMs = POLL_MS;
+        if (fromPoll && b.error == null) {
+            noBusCount = b.allNoMoreBus(routes) ? noBusCount + 1 : 0;
+            if (noBusCount >= 2) {
+                stopMonitor("統計結束", statsSummary("站牌所有路線今天都已沒有下山班次，統計自動結束"));
+                return;
+            }
+        }
+        String body = (b.error != null ? "讀取失敗：" + b.error + "\n" : "")
+                + "已記錄 " + statsCount + " 班到站，只記錄、不提醒";
+        getSystemService(NotificationManager.class)
+                .notify(ID_STATUS, statsNotification(nowHms() + "｜統計中", body));
+    }
+
+    private String statsSummary(String why) {
+        int n = tracker.sessionCount();
+        return why + "。本次共記錄 " + n + " 班到站，請打開 App 查看最晚班次與平均班距。";
     }
 
     /** 今天的預計下山時刻；若已過 12 小時以上（例如設 00:30），視為明天。 */
@@ -263,6 +300,10 @@ public class MonitorService extends Service {
             // 先記錄到站，再判斷是否自動停止，確保最後一班與「末班車已過」都有記到
             tracker.observe(b, now);
             lastBoard = b;
+        }
+        if (statsMode) {
+            renderStats(b, fromPoll);
+            return;
         }
         // 通知開頭只顯示這則通知的傳送時間
         String title = nowHms();
@@ -324,6 +365,7 @@ public class MonitorService extends Service {
     private void stopMonitor(String title, String message) {
         if (running) tracker.endSession();
         running = false;
+        statsMode = false;
         denseActive = false;
         handler.removeCallbacks(tick);
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
@@ -339,6 +381,7 @@ public class MonitorService extends Service {
         running = false;
         currentRingMin = 0;
         denseActive = false;
+        statsMode = false;
         Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(prefListener);
         handler.removeCallbacksAndMessages(null);
         executor.shutdownNow();
@@ -368,6 +411,13 @@ public class MonitorService extends Service {
         alert.setDescription("依設定的間隔，或該出發時響鈴提醒");
         nm.createNotificationChannel(status);
         nm.createNotificationChannel(alert);
+        NotificationChannel stats = new NotificationChannel(CH_STATS, "統計模式（最低優先、不出聲）",
+                NotificationManager.IMPORTANCE_MIN);
+        stats.setDescription("統計模式在背景記錄到站時間時，Android 規定必須顯示的通知");
+        stats.setSound(null, null);
+        stats.enableVibration(false);
+        stats.setShowBadge(false);
+        nm.createNotificationChannel(stats);
     }
 
     private PendingIntent openAppIntent() {
@@ -391,6 +441,23 @@ public class MonitorService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Action.Builder(
                 Icon.createWithResource(this, R.drawable.ic_bus), "上車了", pi).build();
+    }
+
+    private Notification statsNotification(String title, String body) {
+        return new Notification.Builder(this, CH_STATS)
+                .setSmallIcon(R.drawable.ic_bus)
+                .setContentTitle(title)
+                .setContentText(collapsed(body))
+                .setContentIntent(openAppIntent())
+                .addAction(new Notification.Action.Builder(
+                        Icon.createWithResource(this, R.drawable.ic_bus), "結束統計",
+                        PendingIntent.getService(this, 1,
+                                new Intent(this, MonitorService.class).setAction(ACTION_STOP),
+                                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build())
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(true)
+                .build();
     }
 
     private Notification statusNotification(String title, String body) {

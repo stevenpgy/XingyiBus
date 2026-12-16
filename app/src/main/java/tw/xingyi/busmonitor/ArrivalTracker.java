@@ -62,6 +62,7 @@ public final class ArrivalTracker {
     private static final long HW_MAX_MS = 180 * 60_000L;
     private Map<String, Integer> session;
     private String sessionDay;
+    private int sessionCount;
 
     private ArrivalTracker(Context c) {
         file = new File(c.getFilesDir(), FILE);
@@ -147,6 +148,7 @@ public final class ArrivalTracker {
                 d.put(route, r);
             }
             if (session != null) {
+                sessionCount++;
                 Integer old = session.get(route);
                 if (old == null || m > old) session.put(route, m);
                 // 暫存進行中的紀錄，即使 App 被系統強制結束也不會遺失
@@ -198,6 +200,12 @@ public final class ArrivalTracker {
         finalizeOrphan();
         session = new HashMap<>();
         sessionDay = serviceDay(now);
+        sessionCount = 0;
+    }
+
+    /** 這次開啟期間記錄到的到站班次數。 */
+    public int sessionCount() {
+        return sessionCount;
     }
 
     public void endSession() {
