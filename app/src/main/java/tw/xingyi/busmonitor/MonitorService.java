@@ -15,6 +15,8 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.app.Activity;
+import java.lang.ref.WeakReference;
 
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
@@ -56,6 +58,8 @@ public class MonitorService extends Service {
     public static volatile boolean statsMode = false;
     /** 統計模式本次已記錄的到站班次數。 */
     public static volatile int statsCount = 0;
+    /** 主畫面；統計在最後一班車後自動結束時，用來一併關閉 App。 */
+    public static volatile WeakReference<Activity> screen;
     private static final long DECREMENT_STEP_MS = 30 * 60_000L;
 
     private Handler handler;
@@ -155,13 +159,20 @@ public class MonitorService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : null;
-        if (ACTION_BOARDED.equals(action)) {
-            if (running) {
-                Prefs.putBool(this, Prefs.K_BOARDED, true);
-            } else {
-                stopSelf();
+        // 「上車了」與「開始統計」都切換成統計模式；通知執行中就直接切換，不中斷查詢
+        if (ACTION_BOARDED.equals(action) || ACTION_START_STATS.equals(action)) {
+            if (ACTION_BOARDED.equals(action)) Prefs.putBool(this, Prefs.K_BOARDED, true);
+            if (running && statsMode) {
+                // 用 startForegroundService 呼叫時，Android 要求每次都要再確認前景通知
+                goForeground(statsNotification(nowHms() + "｜統計中",
+                        "已記錄 " + tracker.sessionCount() + " 班到站，只記錄、不提醒"));
+                return START_NOT_STICKY;
             }
-            return START_NOT_STICKY;
+            if (running) {
+                switchToStats();
+                return START_NOT_STICKY;
+            }
+            action = ACTION_START_STATS;
         }
         if (ACTION_STOP.equals(action)) {
             if (!running) goForeground(statusNotification("公車監控", "正在停止…"));
@@ -255,7 +266,7 @@ public class MonitorService extends Service {
         if (fromPoll && b.error == null) {
             noBusCount = b.allNoMoreBus(routes) ? noBusCount + 1 : 0;
             if (noBusCount >= 2) {
-                stopMonitor("統計結束", statsSummary("站牌所有路線今天都已沒有下山班次，統計自動結束"));
+                autoFinishStats(statsSummary("站牌所有路線今天都已沒有下山班次，統計已自動存檔並結束"));
                 return;
             }
         }
@@ -263,6 +274,28 @@ public class MonitorService extends Service {
                 + "已記錄 " + statsCount + " 班到站，只記錄、不提醒";
         getSystemService(NotificationManager.class)
                 .notify(ID_STATUS, statsNotification(nowHms() + "｜統計中", body));
+    }
+
+    /** 從一般通知切換成統計模式：結束原本的開啟期間紀錄，改為只記錄、不提醒。 */
+    private void switchToStats() {
+        long now = System.currentTimeMillis();
+        tracker.endSession();
+        tracker.startSession(now);
+        statsMode = true;
+        statsCount = 0;
+        noBusCount = 0;
+        denseActive = false;
+        pollMs = POLL_MS;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.cancel(ID_ALERT);
+        goForeground(statsNotification(nowHms() + "｜統計中", "已開始統計：只記錄、不提醒"));
+    }
+
+    /** 最後一班車後自動結束統計：存檔、停止，並關閉 App 畫面。 */
+    private void autoFinishStats(String message) {
+        stopMonitor("統計結束", message);
+        Activity a = screen != null ? screen.get() : null;
+        if (a != null && !a.isFinishing()) a.finishAndRemoveTask();
     }
 
     private String statsSummary(String why) {

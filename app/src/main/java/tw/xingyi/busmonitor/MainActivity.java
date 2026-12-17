@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
     private CheckBox cbDecrement;
     private Button btnBoarded;
     private Button btnStats;
+    private Button btnStatsStop;
     private Button btnDownTime;
     private CheckBox cbDense;
     private EditText etBuffer;
@@ -88,6 +89,7 @@ public class MainActivity extends Activity {
         MonitorService.createChannels(this);
         tracker = ArrivalTracker.get(this);
         freshOpen = savedInstanceState == null;
+        MonitorService.screen = new java.lang.ref.WeakReference<>(this);
         saved = savedInstanceState;
         setContentView(buildUi());
         installLiveSave();
@@ -131,7 +133,19 @@ public class MainActivity extends Activity {
         tvStatus = label("讀取中…", 13, false);
         root.addView(tvStatus);
 
-        // ===== 最上方：需要操作的按鈕 =====
+        // ===== 即時到站 =====
+        section(root, "即時到站");
+        tvLeave = new TextView(this);
+        tvLeave.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        tvLeave.setTypeface(Typeface.DEFAULT_BOLD);
+        tvLeave.setPadding(dp(10), dp(8), dp(10), dp(8));
+        tvLeave.setVisibility(View.GONE);
+        root.addView(tvLeave);
+        table = new TableLayout(this);
+        table.setStretchAllColumns(true);
+        root.addView(table);
+
+        // ===== 操作按鈕 =====
         LinearLayout.LayoutParams full = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         btnToggle = new Button(this);
@@ -141,22 +155,31 @@ public class MainActivity extends Activity {
 
         btnBoarded = new Button(this);
         btnBoarded.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        btnBoarded.setText("🚍 上車了（結束密集通知）");
+        btnBoarded.setText("🚍 上車了（停止提醒，自動開始統計）");
         btnBoarded.setOnClickListener(v -> {
-            if (MonitorService.running) {
-                Prefs.putBool(this, Prefs.K_BOARDED, true);
-                Toast.makeText(this, "已回到原本的顯示模式", Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, "通知尚未開始", Toast.LENGTH_SHORT).show();
-            }
-            handler.postDelayed(this::updateToggle, 300);
+            // 上車了：停止一般通知，自動開始統計模式
+            Prefs.putString(this, Prefs.K_ROUTES, etRoutes.getText().toString());
+            startForegroundService(new Intent(this, MonitorService.class)
+                    .setAction(MonitorService.ACTION_BOARDED));
+            Toast.makeText(this, "已上車，自動開始統計（不再提醒）", Toast.LENGTH_SHORT).show();
+            handler.postDelayed(this::updateToggle, 500);
         });
         root.addView(btnBoarded, full);
 
+        LinearLayout statsRow = new LinearLayout(this);
+        statsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         btnStats = new Button(this);
-        btnStats.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        btnStats.setOnClickListener(v -> toggleStats());
-        root.addView(btnStats, full);
+        btnStats.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        btnStats.setOnClickListener(v -> startStats());
+        btnStatsStop = new Button(this);
+        btnStatsStop.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        btnStatsStop.setText("■ 停止統計");
+        btnStatsStop.setOnClickListener(v -> stopStats());
+        statsRow.addView(btnStats, half);
+        statsRow.addView(btnStatsStop, half);
+        root.addView(statsRow, full);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -272,18 +295,6 @@ public class MainActivity extends Activity {
         etMax = input("0", true);
         etMax.setText(String.valueOf(Prefs.maxRunMin(this)));
         root.addView(etMax);
-
-        // ===== 即時到站 =====
-        section(root, "即時到站");
-        tvLeave = new TextView(this);
-        tvLeave.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        tvLeave.setTypeface(Typeface.DEFAULT_BOLD);
-        tvLeave.setPadding(dp(10), dp(8), dp(10), dp(8));
-        tvLeave.setVisibility(View.GONE);
-        root.addView(tvLeave);
-        table = new TableLayout(this);
-        table.setStretchAllColumns(true);
-        root.addView(table);
 
         // ===== 最下方：班次統計 =====
         section(root, "最晚班次統計（下山）");
@@ -529,19 +540,21 @@ public class MainActivity extends Activity {
         }, scheduleMod / 60, scheduleMod % 60, true).show();
     }
 
-    /** 統計模式：只在背景記錄到站時間，不提醒；與一般通知不能同時執行。 */
-    private void toggleStats() {
-        if (MonitorService.running && MonitorService.statsMode) {
-            startService(new Intent(this, MonitorService.class).setAction(MonitorService.ACTION_STOP));
-            Toast.makeText(this, "統計結束，統計表已更新", Toast.LENGTH_SHORT).show();
-        } else if (MonitorService.running) {
-            Toast.makeText(this, "通知執行中，請先停止通知再開始統計", Toast.LENGTH_LONG).show();
-        } else {
-            Prefs.putString(this, Prefs.K_ROUTES, etRoutes.getText().toString());
-            startForegroundService(new Intent(this, MonitorService.class)
-                    .setAction(MonitorService.ACTION_START_STATS));
-            Toast.makeText(this, "開始統計：只記錄到站時間，不會提醒", Toast.LENGTH_LONG).show();
-        }
+    /** 開始統計：隨時都可以開始；一般通知執行中時，會直接切換成統計模式。 */
+    private void startStats() {
+        if (MonitorService.running && MonitorService.statsMode) return;
+        Prefs.putString(this, Prefs.K_ROUTES, etRoutes.getText().toString());
+        startForegroundService(new Intent(this, MonitorService.class)
+                .setAction(MonitorService.ACTION_START_STATS));
+        Toast.makeText(this, "開始統計：只記錄到站時間，不會提醒", Toast.LENGTH_LONG).show();
+        handler.postDelayed(this::updateToggle, 500);
+    }
+
+    /** 停止統計：存檔並結束統計，App 畫面保留。 */
+    private void stopStats() {
+        if (!(MonitorService.running && MonitorService.statsMode)) return;
+        startService(new Intent(this, MonitorService.class).setAction(MonitorService.ACTION_STOP));
+        Toast.makeText(this, "統計已存檔並結束", Toast.LENGTH_SHORT).show();
         handler.postDelayed(this::updateToggle, 500);
         handler.postDelayed(this::renderStats, 800);
     }
@@ -600,9 +613,10 @@ public class MainActivity extends Activity {
         btnTime.setText("⏰ 預約開始 " + hhmm(scheduleMod) + "（點一下修改）");
         btnDownTime.setText("🚌 預計下山 " + hhmm(Prefs.downMod(this)) + "（點一下修改）");
         boolean stats = MonitorService.running && MonitorService.statsMode;
-        btnBoarded.setEnabled(MonitorService.running && !stats && !Prefs.boarded(this));
-        btnStats.setText(stats ? "■ 結束統計（已記錄 " + MonitorService.statsCount + " 班）"
-                : "📊 開始統計（只記錄到站，不提醒）");
+        btnBoarded.setEnabled(!stats);
+        btnStats.setText(stats ? "統計中（" + MonitorService.statsCount + " 班）" : "📊 開始統計");
+        btnStats.setEnabled(!stats);
+        btnStatsStop.setEnabled(stats);
         btnToggle.setEnabled(!stats);
         btnTime.setEnabled(cbSchedule.isChecked());
         if (stats) {
@@ -660,6 +674,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (MonitorService.screen != null && MonitorService.screen.get() == this) MonitorService.screen = null;
         handler.removeCallbacksAndMessages(null);
         executor.shutdownNow();
         super.onDestroy();

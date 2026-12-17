@@ -78,7 +78,7 @@ public final class Prefs {
 
     /** 每半小時把響鈴間隔減 1 分鐘（最低 1 分鐘），預設開啟。 */
     public static boolean ringDecrement(Context c) {
-        return sp(c).getBoolean("ringDecrement", true);
+        return sp(c).getBoolean(K_DECREMENT, true);
     }
 
     /** 最晚班次統計的天數，預設 7 天。 */
@@ -107,7 +107,8 @@ public final class Prefs {
     public static final String K_MAX = "maxMinV3";
     public static final String K_MODE = "notifyModeV2";
     public static final String K_STOP_NO_BUS = "stopNoBus";
-    public static final String K_DECREMENT = "ringDecrement";
+    // 換新名稱，讓「每半小時減 1 分鐘」在更新後一律回到預設開啟
+    public static final String K_DECREMENT = "ringDecrementV2";
     public static final String K_STAT_DAYS = "statDays";
     public static final String K_DOWN_MOD = "downMod";
     public static final String K_BUFFER = "bufferMin";
