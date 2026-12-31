@@ -68,7 +68,17 @@ public final class Scheduler {
         return at;
     }
 
+    /** App 更新後，把還沒觸發的預約重新交給系統鬧鐘。 */
+    static void restore(Context ctx) {
+        long at = Prefs.scheduledAt(ctx);
+        if (at <= System.currentTimeMillis() || !canSchedule(ctx)) return;
+        ctx.getSystemService(AlarmManager.class)
+                .setAlarmClock(new AlarmManager.AlarmClockInfo(at, openAppIntent(ctx)), startIntent(ctx));
+        showScheduledNotification(ctx, at);
+    }
+
     public static void cancel(Context ctx) {
+        ctx.stopService(new Intent(ctx, TestService.class));
         AlarmManager am = ctx.getSystemService(AlarmManager.class);
         am.cancel(startIntent(ctx));
         clearState(ctx);

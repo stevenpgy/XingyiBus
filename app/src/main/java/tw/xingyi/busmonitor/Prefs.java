@@ -20,6 +20,21 @@ public final class Prefs {
         return sp(c).getString("routesV3", DEFAULT_ROUTES);
     }
 
+    /** 是否把優先路線排在前面，預設不勾：所有路線一起依下山到站時間排序。 */
+    public static boolean usePriority(Context c) {
+        return sp(c).getBoolean(K_USE_PRIORITY, false);
+    }
+
+    /** 實際用來排序的優先路線；沒有勾選時回傳空字串，代表全部路線一視同仁。 */
+    public static String activeRoutes(Context c) {
+        return usePriority(c) ? routes(c) : "";
+    }
+
+    /** 按下「預約通知」後每分鐘送一則測試訊息，共幾則；預設 5，0 代表不送。 */
+    public static int testCount(Context c) {
+        return Math.max(0, Math.min(MAX_TEST_COUNT, sp(c).getInt(K_TEST_COUNT, 5)));
+    }
+
     /** 出門走到站牌需要的分鐘數。 */
     public static int leadMin(Context c) {
         return sp(c).getInt("leadMin", 20);
@@ -101,6 +116,9 @@ public final class Prefs {
     }
 
     public static final String K_ROUTES = "routesV3";
+    public static final String K_USE_PRIORITY = "usePriority";
+    public static final String K_TEST_COUNT = "testCount";
+    public static final int MAX_TEST_COUNT = 30;
     public static final String K_LEAD = "leadMin";
     public static final String K_RING = "ringEveryV2";
     public static final String K_ONLY_LEAVE = "onlyLeave";

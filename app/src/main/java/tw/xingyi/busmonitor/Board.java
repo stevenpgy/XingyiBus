@@ -94,10 +94,10 @@ public class Board {
         return out;
     }
 
-    /** 兩筆相鄰路線之間的分隔：優先路線與其他路線之間用「｜」，其餘用「; 」。 */
+    /** 兩筆相鄰路線之間的分隔：優先路線與其他路線之間換行並標明「其他路線」，其餘用「; 」。 */
     private static String sep(Row prev, Row cur) {
         if (prev == null) return "";
-        if (prev.target && !cur.target && !cur.noMoreBus()) return " ｜ ";
+        if (prev.target && !cur.target && !cur.noMoreBus()) return "\n其他路線：";
         return "; ";
     }
 

@@ -36,6 +36,8 @@ import java.util.concurrent.Executors;
 public class MonitorService extends Service {
 
     public static final String ACTION_START = "tw.xingyi.busmonitor.START";
+    /** 由畫面上的按鈕啟動（不是預約鬧鐘）：一開始先每分鐘響一次測試訊息。 */
+    static final String EXTRA_TEST = "test";
     public static final String ACTION_STOP = "tw.xingyi.busmonitor.STOP";
     public static final String ACTION_BOARDED = "tw.xingyi.busmonitor.BOARDED";
     /** 統計模式：只在背景記錄到站時間，不發提醒、不響鈴。 */
@@ -43,9 +45,9 @@ public class MonitorService extends Service {
     static final String CH_STATS = "stats";
 
     static final String CH_STATUS = "status2";
-    private static final String CH_ALERT = "alert2";
+    static final String CH_ALERT = "alert2";
     private static final int ID_STATUS = 1;
-    private static final int ID_ALERT = 2;
+    static final int ID_ALERT = 2;
     private static final long POLL_MS = 60_000L;
     private static final long WAKE_MS = 5 * 60_000L;
 
@@ -86,6 +88,9 @@ public class MonitorService extends Service {
     private boolean boarded;
     private Board lastBoard;
     private long pollMs = POLL_MS;
+    /** 立即開始通知時，前幾次響鈴當成測試訊息（每分鐘一則）。 */
+    private int testTotal;
+    private int testSent;
 
     /** 畫面上修改設定時立即套用，不必重新開始通知。 */
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener = (sp, key) -> {
@@ -99,7 +104,8 @@ public class MonitorService extends Service {
                 currentRingMin = currentInterval(ringBaseMs);
                 break;
             case Prefs.K_ROUTES:
-                routes = Prefs.routes(this);
+            case Prefs.K_USE_PRIORITY:
+                routes = Prefs.activeRoutes(this);
                 break;
             case Prefs.K_LEAD:
                 leadMin = Prefs.leadMin(this);
@@ -188,7 +194,12 @@ public class MonitorService extends Service {
         statsCount = 0;
         // 一般通知由預約鬧鐘或手動啟動時清除預約紀錄；統計模式不影響預約
         if (!statsMode) Scheduler.clearState(this);
-        routes = Prefs.routes(this);
+        // 正式通知開始，預約期間的測試訊息不必再送
+        if (!statsMode) stopService(new Intent(this, TestService.class));
+        testTotal = !statsMode && intent != null && intent.getBooleanExtra(EXTRA_TEST, false)
+                ? Prefs.testCount(this) : 0;
+        testSent = 0;
+        routes = Prefs.activeRoutes(this);
         leadMin = Prefs.leadMin(this);
         ringEveryMin = Prefs.ringEveryMin(this);
         onlyLeave = Prefs.onlyWhenLeave(this);
@@ -282,6 +293,7 @@ public class MonitorService extends Service {
         tracker.endSession();
         tracker.startSession(now);
         statsMode = true;
+        testTotal = 0;
         statsCount = 0;
         noBusCount = 0;
         denseActive = false;
@@ -385,12 +397,15 @@ public class MonitorService extends Service {
 
         if (!fromPoll) return;
         // 密集通知只靜音更新內容；響鈴仍依原本的響鈴間隔
-        int interval = currentInterval(now);
+        boolean testing = testSent < testTotal;
+        int interval = testing ? 1 : currentInterval(now);
         currentRingMin = interval;
         boolean due = now - lastRingMs >= interval * 60_000L - 5_000L;
-        boolean allowed = b.error == null && (!onlyLeave || leave || denseNow);
+        // 測試訊息是用來確認手環收得到，所以讀不到資料或還沒到出發時間也照送
+        boolean allowed = testing || (b.error == null && (!onlyLeave || leave || denseNow));
         if (due && allowed) {
             lastRingMs = now;
+            if (testing) title = testTitle(++testSent, testTotal);
             nm.notify(ID_ALERT, alertNotification(title, body, true));
         }
     }
@@ -451,12 +466,20 @@ public class MonitorService extends Service {
         stats.enableVibration(false);
         stats.setShowBadge(false);
         nm.createNotificationChannel(stats);
+        NotificationChannel update = new NotificationChannel(Updater.CH_UPDATE, "App 有新版",
+                NotificationManager.IMPORTANCE_DEFAULT);
+        update.setDescription("有新版時通知，點一下就能安裝");
+        nm.createNotificationChannel(update);
     }
 
     private PendingIntent openAppIntent() {
-        Intent i = new Intent(this, MainActivity.class)
+        return openAppIntent(this);
+    }
+
+    static PendingIntent openAppIntent(Context c) {
+        Intent i = new Intent(c, MainActivity.class)
                 .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        return PendingIntent.getActivity(this, 0, i,
+        return PendingIntent.getActivity(c, 0, i,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
@@ -514,16 +537,38 @@ public class MonitorService extends Service {
     }
 
     private Notification alertNotification(String title, String body, boolean withStop) {
-        Notification.Builder b = new Notification.Builder(this, CH_ALERT)
+        Notification.Builder b = alertBuilder(this, title, body);
+        if (withStop) b.addAction(stopAction());
+        return b.build();
+    }
+
+    static String testTitle(int n, int total) {
+        return "測試 " + n + "／" + total + "　" + nowHms();
+    }
+
+    /** 依目前的顯示模式產生通知內容。 */
+    static String bodyText(Context c, Board b) {
+        if (b.error != null) return "讀取失敗：" + b.error;
+        String csv = Prefs.activeRoutes(c);
+        int m = Prefs.notifyMode(c);
+        return m == Prefs.MODE_ULTRA ? b.ultra(csv) : m == Prefs.MODE_COMPACT ? b.compact(csv) : b.summary(csv);
+    }
+
+    /** 送出一則測試訊息：和正式的響鈴提醒用同一個通知類別，手環收得到測試就收得到提醒。 */
+    static void sendTest(Context c, String title, Board b) {
+        c.getSystemService(NotificationManager.class)
+                .notify(ID_ALERT, alertBuilder(c, title, bodyText(c, b)).build());
+    }
+
+    private static Notification.Builder alertBuilder(Context c, String title, String body) {
+        return new Notification.Builder(c, CH_ALERT)
                 .setSmallIcon(R.drawable.ic_bus)
                 .setContentTitle(title)
                 .setContentText(collapsed(body))
                 .setStyle(new Notification.BigTextStyle().bigText(body))
-                .setContentIntent(openAppIntent())
+                .setContentIntent(openAppIntent(c))
                 .setAutoCancel(true)
                 .setShowWhen(true);
-        if (withStop) b.addAction(stopAction());
-        return b.build();
     }
 
     /** 收合時只有一行可顯示，把所有行接成一行，確保「該出發了!!」後面的班次也看得到。 */
@@ -536,7 +581,7 @@ public class MonitorService extends Service {
         return i < 0 ? s : s.substring(0, i);
     }
 
-    private static String nowHms() {
+    static String nowHms() {
         SimpleDateFormat f = new SimpleDateFormat("HH:mm:ss", Locale.TAIWAN);
         f.setTimeZone(TimeZone.getTimeZone("Asia/Taipei"));
         return f.format(new Date());

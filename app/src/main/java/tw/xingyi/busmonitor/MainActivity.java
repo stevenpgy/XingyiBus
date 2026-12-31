@@ -63,6 +63,12 @@ public class MainActivity extends Activity {
     private Button btnTime;
     private int scheduleMod;
     private Button btnToggle;
+    private Button btnTest;
+    private Button btnUpdate;
+    private Button btnCheck;
+    private EditText etTest;
+    private CheckBox cbPriority;
+    private final ExecutorService slow = Executors.newSingleThreadExecutor();
     private CheckBox cbDecrement;
     private Button btnBoarded;
     private Button btnStats;
@@ -79,6 +85,7 @@ public class MainActivity extends Activity {
     private TextView tvStatsHeadB;
     private TableLayout statsTableB;
     private ArrivalTracker tracker;
+    private Board lastBoard;
     /** 是否為真正重新打開 App（不是旋轉螢幕造成的畫面重建）。 */
     private boolean freshOpen;
     private Bundle saved;
@@ -94,6 +101,7 @@ public class MainActivity extends Activity {
         setContentView(buildUi());
         installLiveSave();
         askNotificationPermission();
+        Updater.scheduleJob(this);
     }
 
     private int dp(int v) {
@@ -133,6 +141,12 @@ public class MainActivity extends Activity {
         tvStatus = label("讀取中…", 13, false);
         root.addView(tvStatus);
 
+        btnUpdate = new Button(this);
+        btnUpdate.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        btnUpdate.setOnClickListener(v -> startActivity(new Intent(this, UpdateActivity.class)));
+        btnUpdate.setVisibility(View.GONE);
+        root.addView(btnUpdate);
+
         // ===== 即時到站 =====
         section(root, "即時到站");
         tvLeave = new TextView(this);
@@ -148,10 +162,47 @@ public class MainActivity extends Activity {
         // ===== 操作按鈕 =====
         LinearLayout.LayoutParams full = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        // 由上到下照實際操作的順序：先設時間、按預約、送測試、上車、統計；少按的放最下面
+        // cbSchedule 要先建立，下面的按鈕文字會用到；實際位置在「預約」設定區
+        cbSchedule = new CheckBox(this);
+        cbSchedule.setText("按下按鈕後先不通知，等到預約時間才開始");
+        cbSchedule.setChecked(Prefs.useSchedule(this));
+        cbSchedule.setOnCheckedChangeListener((b, checked) -> {
+            Prefs.saveUseSchedule(this, checked);
+            updateToggle();
+        });
+        // 每次打開 App 預約時間都回到 21:00；若已有預約，顯示預約中的時間
+        scheduleMod = !freshOpen && saved != null
+                ? saved.getInt("scheduleMod", Prefs.DEFAULT_SCHEDULE_MOD) : Prefs.DEFAULT_SCHEDULE_MOD;
+        if (Scheduler.isPending(this)) {
+            java.util.Calendar pc = java.util.Calendar.getInstance();
+            pc.setTimeInMillis(Prefs.scheduledAt(this));
+            scheduleMod = pc.get(java.util.Calendar.HOUR_OF_DAY) * 60 + pc.get(java.util.Calendar.MINUTE);
+        }
+        btnTime = new Button(this);
+        btnTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        btnTime.setOnClickListener(v -> pickTime());
+        root.addView(btnTime, full);
+
+        // 每次打開 App 預計下山時間都回到 22:30；通知執行中或已經預約時保留使用者設的時間
+        if (freshOpen && !MonitorService.running && !Scheduler.isPending(this)) {
+            Prefs.putInt(this, Prefs.K_DOWN_MOD, Prefs.DEFAULT_DOWN_MOD);
+        }
+        btnDownTime = new Button(this);
+        btnDownTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        btnDownTime.setOnClickListener(v -> pickDownTime());
+        root.addView(btnDownTime, full);
+
         btnToggle = new Button(this);
         btnToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         btnToggle.setOnClickListener(v -> toggleMonitor());
         root.addView(btnToggle, full);
+
+        btnTest = new Button(this);
+        btnTest.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        btnTest.setText("⌚ 送測試訊息（確認手環收得到）");
+        btnTest.setOnClickListener(v -> sendTestNow());
+        root.addView(btnTest, full);
 
         btnBoarded = new Button(this);
         btnBoarded.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
@@ -181,51 +232,13 @@ public class MainActivity extends Activity {
         statsRow.addView(btnStatsStop, half);
         root.addView(statsRow, full);
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        Button btnRefresh = new Button(this);
-        btnRefresh.setText("重新整理");
-        btnRefresh.setOnClickListener(v -> refresh());
-        Button btnUp = new Button(this);
-        btnUp.setText("5284 上山");
-        btnUp.setOnClickListener(v -> openWeb(false));
-        Button btnDownWeb = new Button(this);
-        btnDownWeb.setText("5284 下山");
-        btnDownWeb.setOnClickListener(v -> openWeb(true));
-        row.addView(btnRefresh);
-        row.addView(btnUp);
-        row.addView(btnDownWeb);
-        root.addView(row);
-
-        // ===== 時間 =====
-        section(root, "時間設定");
-        cbSchedule = new CheckBox(this);
-        cbSchedule.setText("按下按鈕後先不通知，等到預約時間才開始");
-        cbSchedule.setChecked(Prefs.useSchedule(this));
-        cbSchedule.setOnCheckedChangeListener((b, checked) -> {
-            Prefs.saveUseSchedule(this, checked);
-            updateToggle();
-        });
+        // ===== 預約 =====
+        section(root, "預約");
         root.addView(cbSchedule);
-        // 每次打開 App 預約時間都回到 21:00；若已有預約，顯示預約中的時間
-        scheduleMod = !freshOpen && saved != null
-                ? saved.getInt("scheduleMod", Prefs.DEFAULT_SCHEDULE_MOD) : Prefs.DEFAULT_SCHEDULE_MOD;
-        if (Scheduler.isPending(this)) {
-            java.util.Calendar pc = java.util.Calendar.getInstance();
-            pc.setTimeInMillis(Prefs.scheduledAt(this));
-            scheduleMod = pc.get(java.util.Calendar.HOUR_OF_DAY) * 60 + pc.get(java.util.Calendar.MINUTE);
-        }
-        btnTime = new Button(this);
-        btnTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        btnTime.setOnClickListener(v -> pickTime());
-        root.addView(btnTime, full);
-
-        // 每次打開 App（通知未執行時）預計下山時間都回到 22:30
-        if (freshOpen && !MonitorService.running) Prefs.putInt(this, Prefs.K_DOWN_MOD, Prefs.DEFAULT_DOWN_MOD);
-        btnDownTime = new Button(this);
-        btnDownTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        btnDownTime.setOnClickListener(v -> pickDownTime());
-        root.addView(btnDownTime, full);
+        root.addView(label("按下按鈕後，每分鐘送一則測試訊息，共幾次（0 代表不送）", 13, false));
+        etTest = input("5", true);
+        etTest.setText(String.valueOf(Prefs.testCount(this)));
+        root.addView(etTest);
 
         // ===== 密集通知 =====
         section(root, "密集通知（該出發了!!）");
@@ -280,7 +293,11 @@ public class MainActivity extends Activity {
         rgMode.check(mode == Prefs.MODE_FULL ? rbFull.getId()
                 : mode == Prefs.MODE_COMPACT ? rbCompact.getId() : rbUltra.getId());
         root.addView(rgMode);
-        root.addView(label("優先路線（所有路線都會顯示，這些排在最前面）", 13, false));
+        cbPriority = new CheckBox(this);
+        cbPriority.setText("優先路線排前面（不勾時，所有路線一起依下山時間排，最快的在最前面）");
+        cbPriority.setChecked(Prefs.usePriority(this));
+        root.addView(cbPriority);
+        root.addView(label("優先路線（上面有勾才會用到）", 13, false));
         etRoutes = input(Prefs.DEFAULT_ROUTES, false);
         etRoutes.setText(Prefs.routes(this));
         root.addView(etRoutes);
@@ -322,6 +339,28 @@ public class MainActivity extends Activity {
                 + "只採計 App 在兩班之間持續查詢的情況。只有 App 運作時看到的車才會記錄。", 12, false);
         statsNote.setTextColor(0xFF666666);
         root.addView(statsNote);
+
+        // ===== 最下方：少用的按鈕 =====
+        section(root, "其他");
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        Button btnRefresh = new Button(this);
+        btnRefresh.setText("重新整理");
+        btnRefresh.setOnClickListener(v -> refresh());
+        Button btnUp = new Button(this);
+        btnUp.setText("5284 上山");
+        btnUp.setOnClickListener(v -> openWeb(false));
+        Button btnDownWeb = new Button(this);
+        btnDownWeb.setText("5284 下山");
+        btnDownWeb.setOnClickListener(v -> openWeb(true));
+        row.addView(btnRefresh);
+        row.addView(btnUp);
+        row.addView(btnDownWeb);
+        root.addView(row);
+        btnCheck = new Button(this);
+        btnCheck.setText("檢查新版（目前 v1.0." + Updater.installedCode(this) + "）");
+        btnCheck.setOnClickListener(v -> checkUpdate(true));
+        root.addView(btnCheck, full);
 
         TextView note = label("說明：「下山」時間採用系統顯示的預估值。所有設定修改後會立即套用到通知。"
                 + "若通知延遲，請到「設定 > 應用程式 > 行義路公車 > 電池」改為「不受限制」。"
@@ -378,7 +417,9 @@ public class MainActivity extends Activity {
         updateToggle();
         tvStatus.setText("更新時間 " + b.updateTime + "（每 30 秒自動更新）" + ring);
 
-        String routes = etRoutes.getText().toString();
+        lastBoard = b;
+        boolean priority = Prefs.usePriority(this);
+        String routes = Prefs.activeRoutes(this);
         int lead = parseInt(etLead, 20);
         Board.Row go = b.leaveNow(routes, lead);
         if (go != null) {
@@ -400,9 +441,9 @@ public class MainActivity extends Activity {
         for (Board.Row r : rows) {
             int color = r.noMoreBus() ? 0xFF999999 : 0;
             TableRow tr = new TableRow(this);
-            tr.addView(cell((r.target ? "★" : "") + r.route, r.target, color));
+            tr.addView(cell((priority && r.target ? "★" : "") + r.route, priority && r.target, color));
             tr.addView(cell(Eta.text(r.up), false, color));
-            tr.addView(cell(Eta.text(r.down), r.target, color));
+            tr.addView(cell(Eta.text(r.down), !priority || r.target, color));
             boolean soon = r.target && r.down != null && r.down.active() && r.down.sec <= lead * 60;
             if (soon) tr.setBackgroundColor(COLOR_LEAVE);
             table.addView(tr);
@@ -492,7 +533,18 @@ public class MainActivity extends Activity {
             Integer n = toInt(v);
             if (n != null && n >= 0) Prefs.putInt(this, Prefs.K_MAX, n);
         });
-        watch(etRoutes, v -> Prefs.putString(this, Prefs.K_ROUTES, v));
+        watch(etRoutes, v -> {
+            Prefs.putString(this, Prefs.K_ROUTES, v);
+            if (Prefs.usePriority(this) && lastBoard != null) render(lastBoard);
+        });
+        cbPriority.setOnCheckedChangeListener((b, c) -> {
+            Prefs.putBool(this, Prefs.K_USE_PRIORITY, c);
+            if (lastBoard != null) render(lastBoard);
+        });
+        watch(etTest, v -> {
+            Integer n = toInt(v);
+            if (n != null && n >= 0) Prefs.putInt(this, Prefs.K_TEST_COUNT, Math.min(n, Prefs.MAX_TEST_COUNT));
+        });
         watch(etBuffer, v -> {
             Integer n = toInt(v);
             if (n != null && n >= 0) Prefs.putInt(this, Prefs.K_BUFFER, n);
@@ -583,7 +635,7 @@ public class MainActivity extends Activity {
             boolean past = Scheduler.isPast(scheduleMod / 60, scheduleMod % 60);
             if (cbSchedule.isChecked() && past) {
                 startForegroundService(new Intent(this, MonitorService.class)
-                        .setAction(MonitorService.ACTION_START));
+                        .setAction(MonitorService.ACTION_START).putExtra(MonitorService.EXTRA_TEST, true));
                 Toast.makeText(this, "今天 " + hhmm(scheduleMod) + " 已經過了，立即開始通知",
                         Toast.LENGTH_LONG).show();
             } else if (cbSchedule.isChecked()) {
@@ -598,11 +650,14 @@ public class MainActivity extends Activity {
                     return;
                 }
                 long at = Scheduler.schedule(this, scheduleMod / 60, scheduleMod % 60);
-                Toast.makeText(this, "已預約，" + Scheduler.describe(at) + " 開始通知",
+                int tests = Prefs.testCount(this);
+                if (tests > 0) startForegroundService(new Intent(this, TestService.class));
+                Toast.makeText(this, "已預約，" + Scheduler.describe(at) + " 開始通知"
+                        + (tests > 0 ? "。先每分鐘送一則測試，共 " + tests + " 則" : ""),
                         Toast.LENGTH_LONG).show();
             } else {
                 startForegroundService(new Intent(this, MonitorService.class)
-                        .setAction(MonitorService.ACTION_START));
+                        .setAction(MonitorService.ACTION_START).putExtra(MonitorService.EXTRA_TEST, true));
                 Toast.makeText(this, "已啟動，請查看通知列", Toast.LENGTH_SHORT).show();
             }
         }
@@ -634,6 +689,51 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 馬上送一則測試訊息；換手環之後用來確認訊息有切過去。 */
+    private void sendTestNow() {
+        if (!getSystemService(android.app.NotificationManager.class).areNotificationsEnabled()) {
+            Toast.makeText(this, "通知被關閉了，請先到系統設定允許「行義路公車」通知", Toast.LENGTH_LONG).show();
+            return;
+        }
+        btnTest.setEnabled(false);
+        slow.execute(() -> {
+            Board b = BusApi.load();
+            MonitorService.sendTest(getApplicationContext(), "測試　" + MonitorService.nowHms(), b);
+            handler.post(() -> {
+                btnTest.setEnabled(true);
+                Toast.makeText(this, "已送出測試訊息，請看手環", Toast.LENGTH_SHORT).show();
+            });
+        });
+    }
+
+    /** 檢查新版；manual 代表使用者自己按的，要把結果說出來。 */
+    private void checkUpdate(boolean manual) {
+        if (manual) btnCheck.setEnabled(false);
+        slow.execute(() -> {
+            String msg;
+            try {
+                int n = Updater.check(getApplicationContext());
+                msg = n > 0 ? "有新版 v1.0." + n + "，按最上面的按鈕更新" : "已經是最新版";
+            } catch (Exception e) {
+                msg = "現在查不到，請稍後再試（" + e.getMessage() + "）";
+            }
+            String m = msg;
+            handler.post(() -> {
+                if (manual) {
+                    btnCheck.setEnabled(true);
+                    Toast.makeText(this, m, Toast.LENGTH_LONG).show();
+                }
+                showUpdate();
+            });
+        });
+    }
+
+    private void showUpdate() {
+        int n = Updater.available(this);
+        btnUpdate.setVisibility(n > 0 ? View.VISIBLE : View.GONE);
+        if (n > 0) btnUpdate.setText("⬆ 有新版 v1.0." + n + "，點一下更新");
+    }
+
     private void refresh() {
         executor.execute(() -> {
             Board b = BusApi.load();
@@ -656,6 +756,8 @@ public class MainActivity extends Activity {
         super.onResume();
         updateToggle();
         renderStats();
+        showUpdate();
+        if (!Updater.checkedWithin(this, 30 * 60_000L)) checkUpdate(false);
         handler.removeCallbacks(autoRefresh);
         handler.post(autoRefresh);
     }
@@ -677,6 +779,7 @@ public class MainActivity extends Activity {
         if (MonitorService.screen != null && MonitorService.screen.get() == this) MonitorService.screen = null;
         handler.removeCallbacksAndMessages(null);
         executor.shutdownNow();
+        slow.shutdown();
         super.onDestroy();
     }
 
