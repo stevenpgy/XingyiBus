@@ -85,7 +85,7 @@ public class ScreenTest {
     @Test
     public void buttonsFollowTheOrderOfUse() {
         List<String> t = texts(Robolectric.buildActivity(MainActivity.class).setup().get());
-        String[] order = {"即時到站", "預約開始", "預計下山", "▶", "送測試訊息", "上車了", "開始統計", "停止統計",
+        String[] order = {"即時到站", "預約開始", "預計下山", "▶", "送測試訊息", "上車了", "📊 開始統計", "停止統計",
                 "每分鐘送一則測試訊息", "優先路線排前面", "最晚班次統計", "重新整理", "5284 上山", "檢查新版"};
         for (int i = 1; i < order.length; i++) {
             assertTrue(order[i - 1] + " 應該在 " + order[i] + " 上面", find(t, order[i - 1]) < find(t, order[i]));
@@ -188,6 +188,7 @@ public class ScreenTest {
 
     @Test
     public void updatingKeepsTheReservation() {
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true);
         Prefs.setScheduledAt(app, System.currentTimeMillis() + 3_600_000L);
         new UpdateReceiver().onReceive(app, new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
         assertNotNull(shadowOf(app.getSystemService(android.app.AlarmManager.class)).getNextScheduledAlarm());
