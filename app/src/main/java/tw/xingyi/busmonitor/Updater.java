@@ -9,6 +9,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -85,14 +86,18 @@ public final class Updater {
         return new File(c.getCacheDir(), "update.apk");
     }
 
-    /** 每 6 小時在背景檢查一次；已經排好就不重排，避免每次打開 App 都重新起算。 */
+    /** 每 6 小時在背景檢查一次；已經排好就不重排。排不成只是少了背景檢查，不可以讓 App 打不開。 */
     static void scheduleJob(Context c) {
-        JobScheduler js = c.getSystemService(JobScheduler.class);
-        if (js.getPendingJob(JOB_ID) != null) return;
-        js.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(c, UpdateJob.class))
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPeriodic(JOB_PERIOD_MS)
-                .build());
+        try {
+            JobScheduler js = c.getSystemService(JobScheduler.class);
+            if (js.getPendingJob(JOB_ID) != null) return;
+            js.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(c, UpdateJob.class))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPeriodic(JOB_PERIOD_MS)
+                    .build());
+        } catch (RuntimeException e) {
+            Log.w("XingyiBus", "無法排定新版檢查", e);
+        }
     }
 
     /** 查詢最新版，回傳新版號碼；已是最新回傳 0。不可在主執行緒呼叫。 */
